@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-edition="local">
+<html lang="zh-CN" data-api-origin="https://dayorder-sync.weiruolan9-dayorder.workers.dev">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -54,8 +54,8 @@
         </div>
         <div class="top-date"><svg aria-hidden="true"><use href="#icon-calendar"/></svg><span id="top-date"></span></div>
         <div class="top-actions">
-          <button id="sync-button" class="sync-button" type="button" aria-label="打开备份与恢复">
-            <svg aria-hidden="true"><use href="#icon-sync"/></svg><span id="sync-label">备份与恢复</span>
+          <button id="sync-button" class="sync-button" type="button" aria-label="打开多端同步设置">
+            <svg aria-hidden="true"><use href="#icon-sync"/></svg><span id="sync-label">多端同步</span>
           </button>
           <button class="button button-primary top-create" type="button" data-action="new-task" aria-label="新建待办">
             <svg aria-hidden="true"><use href="#icon-plus"/></svg><span>新建待办</span>
@@ -86,7 +86,7 @@
   </div>
 
   <dialog id="editor-dialog" aria-label="编辑记录"><form id="editor-form"></form></dialog>
-  <dialog id="sync-dialog" aria-label="备份与恢复"><form id="sync-form"></form></dialog>
+  <dialog id="sync-dialog" aria-label="多端同步"><form id="sync-form"></form></dialog>
   <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
   <noscript><p class="noscript">请在浏览器设置中启用 JavaScript 后重新打开日序。</p></noscript>
   <script type="module" src="./app.js"></script>

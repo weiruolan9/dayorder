@@ -7,9 +7,10 @@ const titles = { today: '今天', calendar: '日历', tasks: '待办', reminders
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
 const collections = ['tasks', 'reminders'];
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+const cloudApi = document.documentElement.dataset.apiOrigin || '';
 const deviceOnly = document.documentElement.dataset.edition === 'local';
 const sitePath = new URL('./', location.href).pathname;
-const storagePrefix = `dayorder-v1${deviceOnly ? `-local:${sitePath}` : ''}`;
+const storagePrefix = `dayorder-v1${deviceOnly || cloudApi ? `-local:${sitePath}` : ''}`;
 const initialStore = () => ({ tasks: [], reminders: [], pending: { tasks: [], reminders: [] } });
 const homeScreen = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -33,6 +34,7 @@ function storedRecords(key) {
 
 let mode = !deviceOnly && readStorage('mode') === 'account' ? 'account' : 'device';
 let store = storedRecords(mode);
+let accessToken = cloudApi ? readStorage('token') : null;
 let authenticated = false;
 let connectionLost = !navigator.onLine;
 let syncing = null;
@@ -105,17 +107,24 @@ function writeRecords(type, changes) {
   }
   saveLocal();
   render();
-  if (authenticated) scheduleSync(160);
+  if (authenticated) {
+    if (cloudApi && !syncing && navigator.onLine) void sync();
+    else scheduleSync(160);
+  }
 }
 
 async function api(path, body) {
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), 15000);
   try {
-    const response = await fetch(`/api/${path}`, {
-      cache: 'no-store', signal: abort.signal,
+    const headers = new Headers();
+    if (cloudApi && accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    const response = await fetch(`${cloudApi}/api/${path}`, {
+      cache: 'no-store', signal: abort.signal, headers,
+      ...(cloudApi ? { credentials: 'omit', keepalive: path === 'sync' && body !== undefined } : {}),
       ...(body === undefined ? {} : {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        method: 'POST', body: JSON.stringify(body),
       }),
     });
     const data = await response.json();
@@ -132,7 +141,7 @@ async function sync() {
   if (!authenticated || mode !== 'account' || !navigator.onLine) return false;
   refreshLocal();
   // Send one bounded batch and preserve any records edited while it is in flight.
-  const outgoing = Object.fromEntries(collections.map((type) => [type, store.pending[type].slice(0, 50)]));
+  const outgoing = Object.fromEntries(collections.map((type) => [type, store.pending[type].slice(0, cloudApi ? 3 : 50)]));
   const sending = collections.some((type) => outgoing[type].length);
   syncing = (async () => {
     try {
@@ -176,6 +185,7 @@ function useAccount() {
 
 async function refreshSession() {
   if (deviceOnly || sessionBusy || !navigator.onLine) return;
+  if (cloudApi && !accessToken) { updateStatus(); return; }
   try {
     const session = await api('session');
     connectionLost = false;
@@ -324,7 +334,7 @@ function notificationPanel() {
   let heading = '在此设备接收通知';
   let message = '开启后，日序在后台也能发送定时通知。';
   let controls = button('enable-push', '开启通知', 'reminders');
-  if (deviceOnly) {
+  if (deviceOnly || cloudApi) {
     heading = '页面内提醒';
     message = '日序在屏幕上打开时会显示提醒。';
     controls = '';
@@ -488,7 +498,7 @@ function renderSyncDialog() {
   const markup = deviceOnly
     ? `${dialogHeading('备份与恢复', 'close-sync')}<p class="dialog-hint">${storageFailed ? '浏览器无法保存记录，请先导出备份。' : '待办和提醒保存在当前设备。'}</p>${backupMarkup}`
     : `${dialogHeading('多端同步', 'close-sync')}
-    <p class="dialog-hint">${authenticated ? '在其他设备打开同一个网址，用同一个访问码连接，即可同步待办和提醒。' : '用日序服务启动时生成的访问码连接。当前设备上的待办和提醒会一起同步。'}</p>
+    <p class="dialog-hint">${authenticated ? '在其他设备打开同一个网址，用同一个访问码连接，即可同步待办和提醒。' : cloudApi ? '输入你的日序访问码。连接后，本机的待办和提醒会自动同步。' : '用日序服务启动时生成的访问码连接。当前设备上的待办和提醒会一起同步。'}</p>
     ${authenticated ? `<div class="sync-state"><span></span>${status}${pendingCount() ? ` · ${pendingCount()} 项待上传` : ''}</div>`
       : formField('访问码', '<input name="code" type="password" required maxlength="128" autocomplete="current-password" placeholder="输入访问码">')}
     <p class="form-error" role="alert" hidden></p>
@@ -511,7 +521,12 @@ async function login(event) {
   sessionBusy = true;
   form.querySelector('button[type="submit"]').disabled = true;
   try {
-    await api('login', { code });
+    const session = await api('login', { code });
+    if (cloudApi) {
+      if (!session.token) throw new Error('同步服务未返回会话。');
+      accessToken = session.token;
+      writeStorage('token', accessToken);
+    }
     authenticated = true;
     connectionLost = false;
     useAccount();
@@ -537,6 +552,7 @@ async function logOut() {
     }
     if (subscription) await disablePush(false);
     await api('logout', {});
+    if (cloudApi) { accessToken = null; writeStorage('token', null); }
     authenticated = false;
     mode = 'device';
     store = storedRecords(mode);
@@ -608,12 +624,12 @@ async function initPush() {
   try {
     await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
     registration = await navigator.serviceWorker.ready;
-    if (!deviceOnly && registration.pushManager) subscription = await registration.pushManager.getSubscription();
+    if (!deviceOnly && !cloudApi && registration.pushManager) subscription = await registration.pushManager.getSubscription();
     render();
   } catch { /* Offline shell and push are optional when the platform disallows workers. */ }
 }
 async function preparePush() {
-  if (!authenticated || !('PushManager' in window)) return;
+  if (cloudApi || !authenticated || !('PushManager' in window)) return;
   try {
     if (!publicKey) publicKey = pushKey((await api('push/key')).publicKey);
   } catch { /* Retry when the user enables notifications. */ }
@@ -761,7 +777,11 @@ window.addEventListener('hashchange', () => { view = getView(); render(); });
 window.addEventListener('online', () => { void refreshSession().then(preparePush); });
 window.addEventListener('offline', () => { connectionLost = true; updateStatus(); });
 window.addEventListener('storage', (event) => {
-  if (event.key === `${storagePrefix}-mode`) {
+  if (cloudApi && event.key === `${storagePrefix}-token`) {
+    accessToken = readStorage('token');
+    authenticated = false;
+    void refreshSession().then(preparePush);
+  } else if (event.key === `${storagePrefix}-mode`) {
     mode = readStorage('mode') === 'account' ? 'account' : 'device';
     store = storedRecords(mode);
     void refreshSession().then(preparePush);
@@ -774,7 +794,8 @@ document.addEventListener('visibilitychange', () => {
     void refreshSession().then(preparePush);
   }
 });
-setInterval(() => { if (document.visibilityState === 'visible' && !sessionBusy && mode === 'account') void (authenticated ? sync() : refreshSession()); }, 3000);
+window.addEventListener('pageshow', (event) => { if (event.persisted) void refreshSession().then(preparePush); });
+setInterval(() => { if (document.visibilityState === 'visible' && !sessionBusy && mode === 'account') void (authenticated ? sync() : refreshSession()); }, cloudApi ? 10000 : 3000);
 setInterval(checkReminders, 5000);
 render();
 void initPush().then(preparePush);
