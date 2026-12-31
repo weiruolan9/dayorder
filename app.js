@@ -113,18 +113,19 @@ function writeRecords(type, changes) {
   }
 }
 
-async function api(path, body) {
+async function api(path, body, keepalive = false) {
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), 15000);
   try {
     const headers = new Headers();
     if (cloudApi && accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
     if (body !== undefined) headers.set('Content-Type', 'application/json');
+    const payload = body === undefined ? undefined : JSON.stringify(body);
     const response = await fetch(`${cloudApi}/api/${path}`, {
       cache: 'no-store', signal: abort.signal, headers,
-      ...(cloudApi ? { credentials: 'omit', keepalive: path === 'sync' && body !== undefined } : {}),
+      ...(cloudApi ? { credentials: 'omit', keepalive: keepalive && new TextEncoder().encode(payload).length <= 30_000 } : {}),
       ...(body === undefined ? {} : {
-        method: 'POST', body: JSON.stringify(body),
+        method: 'POST', body: payload,
       }),
     });
     const data = await response.json();
@@ -136,6 +137,14 @@ function scheduleSync(delay) {
   clearTimeout(syncSoon);
   syncSoon = setTimeout(() => { void sync(); }, delay);
 }
+function flushOnHide() {
+  if (!cloudApi || !authenticated || mode !== 'account' || !navigator.onLine) return;
+  refreshLocal();
+  if (!pendingCount()) return;
+  // Leave these changes queued locally until a foreground sync acknowledges them.
+  const batch = Object.fromEntries(collections.map((type) => [type, store.pending[type].slice(0, 1)]));
+  void api('sync', batch, true).catch(() => {});
+}
 async function sync() {
   if (syncing) return syncing;
   if (!authenticated || mode !== 'account' || !navigator.onLine) return false;
@@ -145,7 +154,7 @@ async function sync() {
   const sending = collections.some((type) => outgoing[type].length);
   syncing = (async () => {
     try {
-      const remote = await (sending ? api('sync', outgoing) : api('state'));
+      const remote = await (sending ? api('sync', outgoing, true) : api('state'));
       if (!authenticated || mode !== 'account') return false;
       connectionLost = false;
       refreshLocal();
@@ -173,6 +182,7 @@ async function sync() {
 
 function useAccount() {
   if (mode === 'account') return;
+  refreshLocal();
   const previous = store;
   mode = 'account';
   store = storedRecords(mode);
@@ -530,9 +540,9 @@ async function login(event) {
     authenticated = true;
     connectionLost = false;
     useAccount();
-    await sync();
+    const synced = await sync();
     form.replaceChildren();
-    toast('设备已连接');
+    toast(synced ? '设备已连接' : '设备已连接，正在等待同步');
   } catch (error) {
     showError(form, error.status === 401 ? '访问码不正确，请再试一次。' : (error.status === 429 ? '尝试次数过多，请稍后再试。' : '无法连接，请检查网络或稍后重试。'));
   } finally {
@@ -792,7 +802,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     checkReminders();
     void refreshSession().then(preparePush);
-  }
+  } else flushOnHide();
 });
 window.addEventListener('pageshow', (event) => { if (event.persisted) void refreshSession().then(preparePush); });
 setInterval(() => { if (document.visibilityState === 'visible' && !sessionBusy && mode === 'account') void (authenticated ? sync() : refreshSession()); }, cloudApi ? 10000 : 3000);

@@ -1,6 +1,6 @@
 const BASE_URL = new URL(self.registration.scope);
 const CACHE_PREFIX = `dayorder-shell:${encodeURIComponent(BASE_URL.pathname)}:`;
-const CACHE_NAME = `${CACHE_PREFIX}3`;
+const CACHE_NAME = `${CACHE_PREFIX}4`;
 const SHELL_PATHS = [
   './',
   './index.html',
@@ -35,7 +35,7 @@ self.addEventListener('activate', (event) => {
 
 async function fetchPage(request, isNavigation) {
   try {
-    const response = await fetch(request);
+    const response = await fetch(isNavigation ? new Request(request, { cache: 'no-cache' }) : request);
     if (response.ok) {
       try {
         const cache = await caches.open(CACHE_NAME);
@@ -49,6 +49,10 @@ async function fetchPage(request, isNavigation) {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request);
     if (cached) return cached;
+    if (!isNavigation && new URL(request.url).pathname === new URL('./app.js', BASE_URL).pathname) {
+      const script = await cache.match(new URL('./app.js', BASE_URL));
+      if (script) return script;
+    }
     if (isNavigation) return (await cache.match(BASE_URL.href)) || Response.error();
     return Response.error();
   }
