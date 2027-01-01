@@ -25,9 +25,9 @@
 .dashboard-presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .dashboard-presets .filter-chip { min-height: 44px; padding-inline: 10px; white-space: nowrap; }
 .dashboard-presets .filter-chip[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--white);
+  border-color: var(--sage);
+  background: var(--sage);
+  color: var(--accent-dark);
 }
 .dashboard-range-form {
   display: grid;
@@ -40,7 +40,7 @@
 .dashboard-apply { grid-column: 1 / -1; justify-self: end; min-height: 44px; }
 .dashboard-metrics { display: grid; gap: 12px; }
 .dashboard-card {
-  --metric-ink: var(--accent-dark);
+  --metric-ink: var(--sage-ink);
   --metric-tint: var(--accent-tint);
   --metric-line: var(--accent-line);
   display: grid;
@@ -50,19 +50,19 @@
   background: linear-gradient(180deg, var(--metric-tint), var(--white) 118px);
 }
 .dashboard-card[data-metric="tasks"] {
-  --metric-ink: var(--blue-ink);
-  --metric-tint: var(--blue-tint);
-  --metric-line: var(--blue-line);
+  --metric-ink: var(--charcoal);
+  --metric-tint: var(--charcoal-tint);
+  --metric-line: var(--charcoal-line);
 }
 .dashboard-card[data-metric="plans"] {
-  --metric-ink: var(--violet-ink);
-  --metric-tint: var(--violet-tint);
-  --metric-line: var(--violet-line);
+  --metric-ink: #4d5b62;
+  --metric-tint: #eff3f1;
+  --metric-line: #d0dad7;
 }
 .dashboard-card[data-metric="notes"] {
-  --metric-ink: var(--amber-ink);
-  --metric-tint: var(--amber-tint);
-  --metric-line: var(--amber-line);
+  --metric-ink: var(--sand-ink);
+  --metric-tint: var(--sand-tint);
+  --metric-line: var(--sand-line);
 }
 .dashboard-card-title { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--ink); font-size: 15px; }
 .dashboard-card-title span {
@@ -93,8 +93,8 @@
   justify-self: start;
   padding: 2px 7px;
   border-radius: 7px;
-  background: var(--amber-tint);
-  color: var(--amber-ink);
+  background: var(--sand-tint);
+  color: var(--sand-ink);
   font-weight: 650;
 }
 .dashboard-progress {
