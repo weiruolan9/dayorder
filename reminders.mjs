@@ -1,5 +1,6 @@
 import { isPlanDay, planActiveOn } from './plans.js?v=ed249683eb05';
-import { taskRepeatsOn } from './task-repeat.mjs?v=749d7ff56cff';
+import { taskRepeatsOn } from './task-repeat.mjs?v=e6d8e57cc4b9';
+import { isSkipped } from './skips.mjs?v=39709a0a41ca';
 
 export function validateItemReminder(value, invalid) {
   if (value === undefined || value === null) return value;
@@ -19,14 +20,15 @@ export function validateTaskReminder(value, taskDate, invalid) {
   return reminder;
 }
 
-export function itemReminder(kind, record, date, isOccurrenceDone = false) {
+export function itemReminder(kind, record, date, occurrenceHandled = false) {
   const settings = record.reminder;
   const task = kind === 'task';
   const dailyTask = task && record.repeatDaily === true;
   const course = kind === 'plan' && record.kind === 'course';
-  if (!settings?.time || record.deleted || (dailyTask ? isOccurrenceDone : record.done)) return null;
+  const handled = dailyTask ? occurrenceHandled : record.done || (task && isSkipped(record));
+  if (!settings?.time || record.deleted || handled) return null;
   if (course) {
-    if (isOccurrenceDone || !planActiveOn(record, date)) return null;
+    if (occurrenceHandled || !planActiveOn(record, date)) return null;
   } else if (dailyTask) {
     if (!taskRepeatsOn(record, date) || (settings.date && date < settings.date)) return null;
   } else if (date !== (settings.date || (task ? record.date : record.endDate))) return null;

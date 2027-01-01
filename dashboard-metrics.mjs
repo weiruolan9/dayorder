@@ -1,6 +1,7 @@
-import { habitDone, habitDue, habitSchedule } from './habits.mjs?v=f93053316af8';
+import { habitDone, habitDue, habitSchedule, habitSkipped } from './habits.mjs?v=e5c1f6b17d8e';
 import { isPlanDay, planActiveOn, planDate, planDaysBetween, planOccurrenceCount, planWeekday } from './plans.js?v=ed249683eb05';
-import { taskRepeatsOn } from './task-repeat.mjs?v=749d7ff56cff';
+import { taskRepeatsOn } from './task-repeat.mjs?v=e6d8e57cc4b9';
+import { isSkipped } from './skips.mjs?v=39709a0a41ca';
 
 const firstCalendarDay = '0000-01-01';
 const rollingMonths = { month: 1, quarter: 3, year: 12 };
@@ -124,8 +125,8 @@ function cooldownStartDate(startedAt) {
 }
 
 export function summarizeDashboard(records = {}, { start, end } = {}) {
-  const habits = { ...emptyRate(), cooldowns: emptyRate() };
-  const tasks = emptyRate();
+  const habits = { ...emptyRate(), skipped: 0, cooldowns: emptyRate() };
+  const tasks = { ...emptyRate(), skipped: 0 };
   const plans = { ...emptyRate(), projects: emptyRate(), courses: emptyRate() };
   const notes = { count: 0 };
   if (!isPlanDay(start) || !isPlanDay(end) || start > end) return { habits, tasks, plans, notes };
@@ -136,9 +137,11 @@ export function summarizeDashboard(records = {}, { start, end } = {}) {
   for (const habit of rows(records, 'habits')) {
     if (habit.deleted) continue;
     habitIds.add(habit.id);
-    const rate = routineHabitRate(habit, habitEntries.get(habit.id) ?? new Map(), start, end);
+    const entries = habitEntries.get(habit.id) ?? new Map();
+    const rate = routineHabitRate(habit, entries, start, end);
     habits.total += rate.total;
     habits.completed += rate.completed;
+    for (const entry of entries.values()) if (habitSkipped(entry)) habits.skipped++;
   }
   for (const cycle of rows(records, 'habitCooldowns')) {
     if (cycle.deleted || !habitIds.has(cycle.habitId) || !inRange(cooldownStartDate(cycle.startedAt))) continue;
@@ -151,15 +154,24 @@ export function summarizeDashboard(records = {}, { start, end } = {}) {
     if (task.deleted) continue;
     const oneOff = task.repeatDaily !== true && inRange(task.date);
     if (oneOff) {
-      tasks.total++;
-      if (task.done) tasks.completed++;
+      if (isSkipped(task)) tasks.skipped++;
+      else {
+        tasks.total++;
+        if (task.done) tasks.completed++;
+      }
     } else if (taskRepeatsOn(task, end)) {
       const first = task.date > start ? task.date : start;
       tasks.total += planDaysBetween(first, end) + 1;
     }
     for (const [date, entry] of taskEntries.get(task.id) ?? []) {
       if (oneOff && date === task.date) continue;
-      if (!taskRepeatsOn(task, date)) tasks.total++;
+      const scheduled = taskRepeatsOn(task, date);
+      if (isSkipped(entry)) {
+        tasks.skipped++;
+        if (scheduled) tasks.total--;
+        continue;
+      }
+      if (!scheduled) tasks.total++;
       if (entry.done) tasks.completed++;
     }
   }

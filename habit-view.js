@@ -1,7 +1,8 @@
 import { dateControl } from './date-control.js?v=cd40a13bddec';
 import { renderReminderFields } from './reminder-fields.js?v=e9612884f6d2';
-import { habitCanStartCooldown, habitCooldownDueAt, habitDone, habitDue, habitNeedsReminder, habitRecovery, habitSchedule, habitStatuses, habitWeek, habitWeekdays, habitWeekStart } from './habits.mjs?v=f93053316af8';
+import { habitCanStartCooldown, habitCooldownDueAt, habitDone, habitDue, habitNeedsReminder, habitRecovery, habitSchedule, habitSkipped, habitStatuses, habitWeek, habitWeekdays, habitWeekStart } from './habits.mjs?v=e5c1f6b17d8e';
 import { planDate } from './plans.js?v=ed249683eb05';
+import { SKIP_REASON_LIMIT } from './skips.mjs?v=39709a0a41ca';
 
 const escape = (value = '') => String(value).replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
@@ -41,11 +42,13 @@ export function updateHabitCooldownClocks(root, now = Date.now()) {
 function markButtons(habit, date, entry) {
   const data = attrs(habit, date);
   if (entry) {
+    if (habitSkipped(entry)) return `<span class="habit-mark is-skipped">已跳过</span>${button('log-habit', '修改', data)}`;
     const amount = (entry.status === 'reduce' || entry.amount > 0) ? ` · ${entry.amount}${escape(habit.unit)}` : '';
     return `<span class="habit-mark ${habitDone(entry) ? 'is-done' : ''}">${habitStatuses[entry.status]}${amount}</span>${button('log-habit','修改', data)}`;
   }
-  if (habit.kind === 'reduce') return button('log-habit', '记今天的用量', data, 'button-primary');
-  return `${button('mark-habit','完成',`${data} data-status="standard"`,'button-primary')}${habit.minimum ? button('mark-habit','最小版',`${data} data-status="minimum"`) : ''}${button('log-habit','更多',data,'button-quiet')}`;
+  const skip = button('skip-habit', '跳过', data, 'button-quiet');
+  if (habit.kind === 'reduce') return button('log-habit', '记今天的用量', data, 'button-primary') + skip;
+  return `${button('mark-habit','完成',`${data} data-status="standard"`,'button-primary')}${habit.minimum ? button('mark-habit','最小版',`${data} data-status="minimum"`) : ''}${button('log-habit','更多',data,'button-quiet')}${skip}`;
 }
 
 export function renderHabitToday({ habits, entries, date }) {
@@ -53,9 +56,10 @@ export function renderHabitToday({ habits, entries, date }) {
   return `<section class="task-section habit-today" aria-label="今日习惯"><div class="section-heading"><h2>习惯</h2>${button('open-habits',habits.length ? '查看习惯' : '设置习惯')}</div>
     ${due.length ? `<ul class="habit-today-list">${due.map((habit) => {
       const entry = entryFor(entries, habit, date);
-      const cue = [habit.cue, habit.standard, habit.location].filter(Boolean).join(' · ');
+      const skipped = habitSkipped(entry);
+      const cue = skipped ? entry.skip.reason : [habit.cue, habit.standard, habit.location].filter(Boolean).join(' · ');
       const trigger = habits.find(({ id }) => id === habit.triggerHabitId);
-      const ready = trigger && habitDone(entryFor(entries, trigger, date));
+      const ready = !skipped && trigger && habitDone(entryFor(entries, trigger, date));
       const recovery = !entry && habitRecovery(habit, entries, date);
       return `<li class="habit-today-row"><div class="habit-today-copy"><strong>${escape(habit.title)}</strong>
         ${cue ? `<span>${escape(cue)}</span>` : ''}${ready ? `<span class="habit-recovery">${escape(trigger.title)}已完成，可以接着做这一项。</span>` : ''}
@@ -111,9 +115,10 @@ function habitCard(habit, entries, cooldowns, plans, date, today, now) {
     ${cooldownList(habit, cooldowns, week, today, now)}
     ${!cooldown || week.recorded ? `<p class="habit-summary">${cooldown ? '打卡历史' : summary}</p>
     <div class="habit-days" role="group" aria-label="一周打卡">${week.days.map(({ date: day, due, entry, schedule }, index) => {
-      const status = entry ? habitStatuses[entry.status] : due ? '待记录' : '无安排';
+      const skipped = habitSkipped(entry);
+      const status = skipped ? '已跳过' : entry ? habitStatuses[entry.status] : due ? '待记录' : '无安排';
       const enabled = day <= today && (entry || (!cooldown && schedule));
-      return `<button type="button" class="habit-day${due ? ' is-due' : ''}${habitDone(entry) ? ' is-done' : ''}" data-action="log-habit" ${attrs(habit,day)} ${enabled ? '' : 'disabled'} aria-label="${shortDate(day)} ${status}"><span>${habitWeekdays[index].slice(1)}</span><strong>${shortDate(day)}</strong><small>${entry?.status === 'reduce' ? escape(String(entry.amount)) : habitDone(entry) ? '✓' : entry ? status : '·'}</small></button>`;
+      return `<button type="button" class="habit-day${due ? ' is-due' : ''}${habitDone(entry) ? ' is-done' : ''}${skipped ? ' is-skipped' : ''}" data-action="log-habit" ${attrs(habit,day)} ${enabled ? '' : 'disabled'} aria-label="${shortDate(day)} ${status}"><span>${habitWeekdays[index].slice(1)}</span><strong>${shortDate(day)}</strong><small>${skipped ? '跳过' : entry?.status === 'reduce' ? escape(String(entry.amount)) : habitDone(entry) ? '✓' : entry ? status : '·'}</small></button>`;
     }).join('')}</div>` : ''}
   </article>`;
 }
@@ -190,15 +195,21 @@ export function renderHabitCooldownEditor(habit) {
     ${footer('', '开始计时')}`;
 }
 
-export function renderHabitEntry({ habit, entry, notes, date, today }) {
+export function renderHabitEntry({ habit, entry, notes, date, today, startSkipped = false }) {
   const statuses = habit.kind === 'reduce' ? [['reduce','已记录'],['skip','未记用量'],['rest','休息']]
     : [['standard','标准版'],['minimum','最小版'],['skip','未做'],['rest','休息']];
+  statuses.push(['excused', '跳过本次']);
+  const skipped = habitSkipped(entry) || (!entry && startSkipped);
+  const status = skipped ? 'excused' : entry?.status || statuses[0][0];
   const cue = [habit.cue,habit.location,habit.context].filter(Boolean).map(escape).join(' · ');
   const remove = entry ? button('delete-record','撤销这次记录','','button-danger') : '';
   return `${heading('记录习惯')}<div class="plan-edit-heading"><strong>${escape(habit.title)}</strong>${cue ? `<p class="form-help">${cue}</p>` : ''}${habit.identity ? `<p class="form-help">${escape(habit.identity)}</p>` : ''}</div>
     ${field('日期',dateControl({name:'date',value:date,min:entry?.date || habit.startDate,max:entry?.date || (habit.endDate && habit.endDate < today ? habit.endDate : today),required:true,readOnly:Boolean(entry)}))}
-    ${field('状态',`<select name="status">${options(statuses,entry?.status||statuses[0][0])}</select>`)}
-    ${habit.unit || habit.kind === 'reduce' ? field(`用量${habit.unit ? `（${escape(habit.unit)}）` : ''}`,`<input type="number" name="amount" min="0" max="100000" step="0.01" value="${entry?.amount ?? ''}" placeholder="0">`) : ''}
+    ${field('状态',`<select name="status">${options(statuses,status)}</select>`)}
+    ${habit.unit || habit.kind === 'reduce' ? `<div data-habit-entry-amount ${skipped ? 'hidden' : ''}>
+      ${field(`用量${habit.unit ? `（${escape(habit.unit)}）` : ''}`,`<input type="number" name="amount" min="0" max="100000" step="0.01" value="${entry?.amount ?? ''}" placeholder="0" ${skipped ? 'disabled' : ''}>`)}</div>` : ''}
+    <div data-habit-skip-reason ${skipped ? '' : 'hidden'}>
+      ${field('跳过原因（可选）', `<textarea name="skip-reason" rows="2" maxlength="${SKIP_REASON_LIMIT}" ${skipped ? '' : 'disabled'}>\n${escape(entry?.skip?.reason)}</textarea>`)}</div>
     ${field('随手记',textarea('notes',entry?.notes,2000))}
     ${notes.length ? field('关联一条速记',`<select name="note-id">${options([['','不关联'],...notes.map(({id,title,body})=>[id,title||body.slice(0,34)])],entry?.noteId||'')}</select>`) : ''}
     ${entry?.noteId && notes.some(({id})=>id===entry.noteId) ? button('edit-note','打开关联速记',`data-id="${escape(entry.noteId)}"`) : ''}${footer(remove,'保存记录')}`;

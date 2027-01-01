@@ -1,4 +1,5 @@
 import { isPlanDay, planDate, planWeekday } from './plans.js?v=ed249683eb05';
+import { isSkipped, validateSkip } from './skips.mjs?v=39709a0a41ca';
 
 export const habitWeekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 export const habitStatuses = { standard: '标准版', minimum: '最小版', skip: '未做', rest: '休息', reduce: '已记录' };
@@ -60,7 +61,11 @@ export function validateHabitEntry(record, invalid = reject) {
   if (!identifier(habitId) || !isPlanDay(date) || base.id !== habitEntryId(habitId, date) || !Object.hasOwn(habitStatuses, status)) invalid('打卡日期或状态有误。');
   if (!Number.isFinite(amount) || amount < 0 || amount > 100000) invalid('数量请填写 0 到 100000。');
   if (noteId && !identifier(noteId)) invalid('关联的速记有误。');
-  return { ...base, habitId, date, status, amount, notes: text(notes, 2000, invalid), noteId };
+  const skip = status === 'rest' ? validateSkip(record.skip, invalid) : null;
+  return {
+    ...base, habitId, date, status, amount, notes: text(notes, 2000, invalid), noteId,
+    ...(skip === undefined ? {} : { skip }),
+  };
 }
 
 export function validateHabitReview(record, invalid = reject) {
@@ -83,6 +88,7 @@ export function validateHabitCooldown(record, invalid = reject) {
 export const habitEntryId = (habitId, date) => `${habitId}--${date}`;
 export const habitWeekStart = (date) => planDate(date, 1 - planWeekday(date));
 export const habitDone = (entry) => entry?.status === 'standard' || entry?.status === 'minimum';
+export const habitSkipped = (entry) => entry?.status === 'rest' && isSkipped(entry);
 
 export function habitSchedule(habit, date) {
   if (!habit || habit.deleted || date < habit.startDate || (habit.endDate && date > habit.endDate)) return null;

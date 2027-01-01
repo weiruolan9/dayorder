@@ -29,17 +29,21 @@ function cardTitle(title, icon) {
 }
 
 function completionCard(title, icon, metric, description, breakdown = '') {
-  const { completed, total } = metric;
+  const { completed, total, skipped } = metric;
   return `<article class="dashboard-card">
     ${cardTitle(title, icon)}
     <div class="dashboard-result">
       <strong class="dashboard-value"${total ? '' : ' aria-label="暂无统计数据"'}>${total ? rate(metric) : '—'}</strong>
-      <span class="dashboard-count">${total ? `已完成 ${counts(metric)}` : '区间内暂无安排'}</span>
+      <span class="dashboard-count">${total ? `已完成 ${counts(metric)}` : skipped ? '区间内无应完成项' : '区间内暂无安排'}</span>
     </div>
     ${total ? `<progress class="dashboard-progress" aria-hidden="true" value="${completed}" max="${total}"></progress>` : ''}
     ${breakdown}
     <p class="dashboard-rule">${description}</p>
   </article>`;
+}
+
+function skippedCount(metric, unit) {
+  return `<p class="dashboard-breakdown">已跳过 ${numberFormat.format(metric.skipped ?? 0)} ${unit}</p>`;
 }
 
 export function renderDashboard({ range, period, today, metrics, error = '', draft = range }) {
@@ -72,8 +76,8 @@ export function renderDashboard({ range, period, today, metrics, error = '', dra
       </form>
     </section>
     <section class="dashboard-metrics" aria-label="完成率与速记数量">
-      ${completionCard('习惯完成率', 'habits', habits, '按应打卡次数计算，最小版也算完成。减少型以记录用量为完成。', cooldowns)}
-      ${completionCard('待办完成率', 'tasks', tasks, '按安排日期计算，重复待办每天算一项。')}
+      ${completionCard('习惯完成率', 'habits', habits, '按应打卡次数计算，最小版也算完成。减少型以记录用量为完成。', skippedCount(habits, '次') + cooldowns)}
+      ${completionCard('待办完成率', 'tasks', tasks, '按安排日期计算，重复待办每天算一项。', skippedCount(tasks, '项'))}
       ${completionCard('计划完成率', 'plans', plans, '长期计划按结束日计算，课程按每次上课日期计算。', planBreakdown)}
       <article class="dashboard-card">
         ${cardTitle('速记数量', 'notes')}

@@ -1,4 +1,5 @@
 import { isPlanDay } from './plans.js?v=ed249683eb05';
+import { validateSkip } from './skips.mjs?v=39709a0a41ca';
 
 export const taskEntryId = (taskId, date) => `${taskId}--${date}`;
 
@@ -13,7 +14,8 @@ export function validateTaskEntry(record, invalid) {
   if (typeof taskId !== 'string' || !/^[\w-]{1,80}$/.test(taskId) || !isPlanDay(date)
     || id !== taskEntryId(taskId, date) || typeof done !== 'boolean'
     || !Number.isSafeInteger(updatedAt) || updatedAt < 1 || typeof deleted !== 'boolean') invalid('待办完成记录格式有误。');
-  return { id, taskId, date, done, updatedAt, deleted };
+  const skip = validateSkip(record.skip, invalid);
+  return { id, taskId, date, done, updatedAt, deleted, ...(done ? { skip: null } : skip === undefined ? {} : { skip }) };
 }
 
 export function taskRepeatsOn(task, date) {

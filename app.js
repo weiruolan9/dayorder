@@ -1,14 +1,15 @@
 import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=ed249683eb05';
-import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=e09da1c71950';
-import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=8c964885d5f0';
+import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=3d8d5432b06a';
+import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=e2bf81732e2f';
 import { dateControl } from './date-control.js?v=cd40a13bddec';
 import { readReminderFields, renderReminderFields, updateReminderFields } from './reminder-fields.js?v=e9612884f6d2';
-import { itemReminder, validateItemReminder, validateTaskReminder } from './reminders.mjs?v=bcb951ad2c8c';
-import { taskEntryId, taskRepeatsOn, validateTaskEntry, validateTaskRepeat } from './task-repeat.mjs?v=749d7ff56cff';
-import { habitCanStartCooldown, habitCooldownIsReady, habitCooldownReminder, habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitCooldown, validateHabitEntry, validateHabitReview } from './habits.mjs?v=f93053316af8';
-import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=3e092e722294';
-import { dashboardDateRange, summarizeDashboard } from './dashboard-metrics.mjs?v=07dd4144480f';
-import { renderDashboard } from './dashboard-view.js?v=6c8d9804b96d';
+import { itemReminder, validateItemReminder, validateTaskReminder } from './reminders.mjs?v=850f0f5db223';
+import { taskEntryId, taskRepeatsOn, validateTaskEntry, validateTaskRepeat } from './task-repeat.mjs?v=e6d8e57cc4b9';
+import { isSkipped, SKIP_REASON_LIMIT, validateSkip } from './skips.mjs?v=39709a0a41ca';
+import { habitCanStartCooldown, habitCooldownIsReady, habitCooldownReminder, habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitCooldown, validateHabitEntry, validateHabitReview } from './habits.mjs?v=e5c1f6b17d8e';
+import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=31a9415e361e';
+import { dashboardDateRange, summarizeDashboard } from './dashboard-metrics.mjs?v=0d4aaed73f7a';
+import { renderDashboard } from './dashboard-view.js?v=069f6a004ee9';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
@@ -303,17 +304,23 @@ function empty(title, symbol = 'inbox', detail = '') {
   return `<div class="list-empty">${icon(symbol)}<strong>${title}</strong>${detail ? `<p>${detail}</p>` : ''}</div>`;
 }
 function sortTasks(tasks) {
-  return [...tasks].sort((a, b) => Number(a.done) - Number(b.done)
+  return [...tasks].sort((a, b) => Number(a.done || isSkipped(a)) - Number(b.done || isSkipped(b))
     || (a.date || '9999').localeCompare(b.date || '9999')
     || Number(b.priority === 'high') - Number(a.priority === 'high')
     || b.updatedAt - a.updatedAt);
 }
-function recurringTaskDone(id, date) {
+function recurringTaskEntry(id, date) {
   const entry = get('taskEntries', taskEntryId(id, date));
-  return entry?.done === true && !entry.deleted;
+  return entry && !entry.deleted ? entry : null;
+}
+function taskStatus(record) {
+  return { done: record?.done === true, skip: isSkipped(record) ? record.skip : null };
+}
+function writeTaskEntry(taskId, date, status) {
+  writeRecords('taskEntries', [{ id: taskEntryId(taskId, date), taskId, date, ...status, deleted: false }]);
 }
 function taskOccurrence(task, date) {
-  return { ...task, date, done: recurringTaskDone(task.id, date) };
+  return { ...task, date, ...taskStatus(recurringTaskEntry(task.id, date)) };
 }
 function taskListOccurrence(task, current) {
   return task.repeatDaily && task.date ? taskOccurrence(task, task.date > current ? task.date : current) : task;
@@ -326,16 +333,17 @@ function tasksForDay(tasks, date) {
 }
 function taskRows(tasks) {
   return `<ul class="task-list">${sortTasks(tasks).map((task) => {
-    const id = `data-id="${escape(task.id)}"`;
     const occurrence = task.repeatDaily && task.date ? `data-date="${escape(task.date)}"` : '';
+    const attrs = `data-id="${escape(task.id)}" ${occurrence}`;
+    const skip = isSkipped(task) ? '<span class="task-tag">已跳过</span>' : '';
     const dateText = task.date ? (task.date === today() ? '今天' : dateFormat.format(fromKey(task.date))) : '未安排日期';
     const fields = (task.fields || []).slice(0, 2).map(({ label, value }) => `<span class="task-tag">${escape(label)}${value ? ` · ${escape(value)}` : ''}</span>`).join('');
     return `<li class="task-row${task.done ? ' is-completed' : ''}">
-      <button type="button" class="task-check" role="checkbox" aria-checked="${task.done}" aria-label="${escape(task.title)}" data-action="toggle-task" ${id} ${occurrence}>${icon('check')}</button>
-      <button type="button" class="task-copy" data-action="edit-task" ${id}>
+      <button type="button" class="task-check" role="checkbox" aria-checked="${task.done}" aria-label="${escape(task.title)}" data-action="toggle-task" ${attrs}>${icon('check')}</button>
+      <button type="button" class="task-copy" data-action="edit-task" ${attrs}>
         <span class="task-title">${escape(task.title)}</span>
-        <span class="task-meta">${icon('calendar')}${dateText}${task.repeatDaily ? '<span class="task-tag">每天重复</span>' : ''}${task.priority === 'high' ? '<span class="task-tag is-high">高优先级</span>' : ''}${fields}</span>
-      </button>${iconButton('edit-task', '编辑待办', 'more', id)}
+        <span class="task-meta">${icon('calendar')}${dateText}${skip}${task.repeatDaily ? '<span class="task-tag">每天重复</span>' : ''}${task.priority === 'high' ? '<span class="task-tag is-high">高优先级</span>' : ''}${fields}</span>
+      </button>${iconButton('edit-task', '编辑待办', 'more', attrs)}
     </li>`;
   }).join('')}</ul>`;
 }
@@ -485,9 +493,9 @@ function calendar(displayMonth, compact = false) {
   const first = new Date(year, monthNumber - 1, 1, 12);
   const offset = (first.getDay() + 6) % 7;
   const tasks = active('tasks');
-  const marked = new Set(tasks.filter((task) => !task.repeatDaily && !task.done && task.date).map((task) => task.date));
+  const marked = new Set(tasks.filter((task) => !task.repeatDaily && !task.done && !isSkipped(task) && task.date).map((task) => task.date));
   const repeating = tasks.filter((task) => task.repeatDaily && task.date);
-  const completed = new Set(repeating.length ? active('taskEntries').filter((entry) => entry.done).map((entry) => entry.id) : []);
+  const settled = new Set(repeating.length ? active('taskEntries').filter((entry) => entry.done || isSkipped(entry)).map((entry) => entry.id) : []);
   const plans = active('plans');
   const courseIds = new Set(plans.filter((plan) => plan.kind === 'course').map((plan) => plan.id));
   const recordedClasses = new Set(active('planEntries').filter((entry) => entry.kind === 'session'
@@ -498,7 +506,7 @@ function calendar(displayMonth, compact = false) {
     const day = new Date(year, monthNumber - 1, 1 + index - offset, 12);
     const key = dateKey(day);
     const chosen = key === (view === 'calendar' ? selected : current);
-    const hasTasks = marked.has(key) || repeating.some((task) => taskRepeatsOn(task, key) && !completed.has(taskEntryId(task.id, key)));
+    const hasTasks = marked.has(key) || repeating.some((task) => taskRepeatsOn(task, key) && !settled.has(taskEntryId(task.id, key)));
     const scheduled = recordedClasses.has(key) || plans.some((plan) => plan.kind === 'course' ? planActiveOn(plan, key) : plan.steps.some((step) => step.date === key));
     const classes = `calendar-cell${monthKey(day) !== displayMonth ? ' is-outside' : ''}${key === current ? ' is-today' : ''}${chosen ? ' is-selected' : ''}`;
     return `<button type="button" class="${classes}" data-action="select-day" data-date="${key}" aria-label="${fullDateFormat.format(day)}${hasTasks ? '，有待办' : ''}${scheduled ? '，有计划安排' : ''}" aria-pressed="${chosen}" ${key === current ? 'aria-current="date"' : ''}>${day.getDate()}${hasTasks || scheduled ? '<span class="calendar-dot" aria-hidden="true"></span>' : ''}</button>`;
@@ -528,14 +536,16 @@ function todayView() {
   const current = today();
   const tasks = active('tasks');
   const due = tasksForDay(tasks, current);
-  const overdue = tasks.filter((task) => !task.repeatDaily && task.date && task.date < current && !task.done);
-  const done = due.filter((task) => task.done).length;
-  const count = due.length - done;
+  const overdue = tasks.filter((task) => !task.repeatDaily && task.date && task.date < current && !task.done && !isSkipped(task));
+  const scheduled = due.filter((task) => !isSkipped(task));
+  const done = scheduled.filter((task) => task.done).length;
+  const count = scheduled.length - done;
+  const summary = count ? `还有 ${count} 项待办` : scheduled.length ? '今日待办已完成' : due.length ? '今日待办均已跳过' : '今天还没有待办';
   return `<article class="hero-card">
     <div class="hero-content"><p class="hero-eyebrow">今日进度</p>
-      <h2 class="hero-title">${count ? `还有 ${count} 项待办` : (due.length ? '今日待办已完成' : '今天还没有待办')}</h2>
-      <div class="hero-progress-label"><span>今日完成</span><span>${done} / ${due.length}</span></div>
-      <progress class="hero-progress" aria-label="今日完成进度" value="${done}" max="${due.length || 1}"></progress>
+      <h2 class="hero-title">${summary}</h2>
+      <div class="hero-progress-label"><span>今日完成</span><span>${done} / ${scheduled.length}</span></div>
+      <progress class="hero-progress" aria-label="今日完成进度" value="${done}" max="${scheduled.length || 1}"></progress>
     </div><div class="hero-illustration" aria-hidden="true"><span class="orbit-sun"></span><span class="orbit-card"></span></div>
   </article>
   <section class="task-section">
@@ -558,11 +568,12 @@ function calendarView() {
 function tasksView() {
   const current = today();
   const tasks = active('tasks').map((task) => taskListOccurrence(task, current));
-  const counts = { open: tasks.filter((task) => !task.done).length, done: tasks.filter((task) => task.done).length, all: tasks.length };
-  const visible = tasks.filter((task) => filter === 'all' || task.done === (filter === 'done'));
-  const labels = { open: '待完成', done: '已完成', all: '全部' };
+  const groups = { open: [], done: [], skipped: [], all: tasks };
+  for (const task of tasks) groups[task.done ? 'done' : isSkipped(task) ? 'skipped' : 'open'].push(task);
+  const visible = groups[filter];
+  const labels = { open: '待完成', done: '已完成', skipped: '已跳过', all: '全部' };
   return `<section class="task-section"><div class="filter-bar" aria-label="筛选待办">${Object.entries(labels).map(([key, label]) =>
-    `<button type="button" class="filter-chip" data-action="task-filter" data-filter="${key}" aria-pressed="${key === filter}">${label}<span>${counts[key]}</span></button>`).join('')}</div>
+    `<button type="button" class="filter-chip" data-action="task-filter" data-filter="${key}" aria-pressed="${key === filter}">${label}<span>${groups[key].length}</span></button>`).join('')}</div>
     ${visible.length ? taskRows(visible) : empty(`暂无${filter === 'all' ? '' : labels[filter] + '的'}待办`, 'inbox')}
   </section>`;
 }
@@ -897,7 +908,7 @@ function noteEditorSubmit(element, data) {
     $('#editor-dialog').close();
   } catch (error) { showError(element, error.message); }
 }
-function openHabitDialog(type, id, day = today()) {
+function openHabitDialog(type, id, day = today(), startSkipped = false) {
   if (!habitsEnabled) return;
   const child = type === 'habitEntries' || type === 'habitCooldowns';
   const original = id ? get(child ? 'habits' : type, id) : null;
@@ -912,7 +923,7 @@ function openHabitDialog(type, id, day = today()) {
   const form = $('#editor-form');
   if (type === 'habits') form.innerHTML = renderHabitEditor({ habit: item, habits: active('habits'), plans: active('plans'), date, advanced: habitsAdvanced });
   if (type === 'habitCooldowns') form.innerHTML = renderHabitCooldownEditor(original);
-  if (type === 'habitEntries') form.innerHTML = renderHabitEntry({ habit: original, entry: item, notes: active('notes'), date, today: today() });
+  if (type === 'habitEntries') form.innerHTML = renderHabitEntry({ habit: original, entry: item, notes: active('notes'), date, today: today(), startSkipped });
   if (type === 'habitReviews') form.innerHTML = renderHabitReview({ review: item, date });
   const dialog = $('#editor-dialog');
   if (!dialog.open) dialog.showModal();
@@ -933,6 +944,14 @@ function changeHabitFields(form) {
   form.querySelector('.habit-limit-settings').hidden = build;
   form.querySelector('.habit-weekday-settings').hidden = frequency !== 'weekdays';
   form.elements['end-date'].min = form.elements['start-date'].value;
+}
+
+function changeHabitEntryFields(form) {
+  const skipped = form.elements.status.value === 'excused';
+  form.querySelector('[data-habit-skip-reason]').hidden = !skipped;
+  form.elements['skip-reason'].disabled = !skipped;
+  const amount = form.querySelector('[data-habit-entry-amount]');
+  if (amount) amount.hidden = form.elements.amount.disabled = skipped;
 }
 
 function revisedHabitSchedules(previous, schedule, startDate) {
@@ -991,11 +1010,15 @@ function habitEditorSubmit(form, data) {
   try {
     if (editor.type === 'habitEntries') {
       const habit = get('habits', editor.habitId);
-      const status = data.get('status');
+      const excused = data.get('status') === 'excused';
+      const status = excused ? 'rest' : data.get('status');
       const rawAmount = data.get('amount');
       if (status === 'reduce' && !rawAmount) throw new Error('请输入用量，没有发生时填 0。');
       const amount = ['skip', 'rest'].includes(status) ? 0 : Number(rawAmount || 0);
-      saveHabitEntry(habit, data.get('date'), { status, amount, notes: data.get('notes'), noteId: data.get('note-id') ?? record?.noteId ?? '' });
+      saveHabitEntry(habit, data.get('date'), {
+        status, amount, notes: data.get('notes'), noteId: data.get('note-id') ?? record?.noteId ?? '',
+        skip: excused ? { reason: data.get('skip-reason') || '' } : null,
+      });
     } else if (editor.type === 'habitCooldowns') {
       const habit = get('habits', editor.habitId);
       if (!habitCanStartCooldown(habit, today())) throw new Error('这项习惯当前无法开启冷静期。');
@@ -1042,20 +1065,61 @@ function updateTaskRepeatFields(form) {
   form.elements.date.required = repeating;
   updateReminderFields(form, repeating ? 'task-repeat' : 'task');
 }
+function taskSkipFields(task, occurrenceDate) {
+  const skipped = isSkipped(task);
+  return `<div class="form-field" data-task-skip>
+    <input type="hidden" name="task-skip" value="${skipped ? '1' : '0'}">
+    <div>${button('task-skip-draft', skipped ? '恢复待办' : '跳过本次', '', 'button-secondary', `aria-expanded="${skipped}" aria-controls="task-skip-reason"`)}</div>
+    ${occurrenceDate ? `<p class="form-help">本次待办 · ${dayLabel(occurrenceDate)}</p>` : ''}
+    <label class="form-field" id="task-skip-reason" ${skipped ? '' : 'hidden'}><span>跳过原因（可选）</span>
+      <input name="skip-reason" maxlength="${SKIP_REASON_LIMIT}" value="${escape(task.skip?.reason || '')}" ${skipped ? '' : 'disabled'}>
+    </label>
+  </div>`;
+}
+function toggleTaskSkipDraft(control) {
+  const form = control.form;
+  const toggle = form.elements['task-skip'];
+  const skipped = toggle.value !== '1';
+  toggle.value = skipped ? '1' : '0';
+  form.querySelector('#task-skip-reason').hidden = !skipped;
+  form.elements['skip-reason'].disabled = !skipped;
+  control.setAttribute('aria-expanded', String(skipped));
+  control.querySelector('span').textContent = skipped ? '恢复待办' : '跳过本次';
+}
+function saveTaskOccurrenceStatus(form, previous, repeatDaily, date) {
+  const skip = form.get('task-skip') === '1'
+    ? validateSkip({ reason: form.get('skip-reason') || '' }, rejectPlan) : null;
+  const changed = (skip?.reason ?? null) !== (editor.taskSkip?.reason ?? null);
+  const wasRepeating = previous?.repeatDaily === true && Boolean(previous.date);
+  const occurrenceDate = editor.taskDate || previous?.date || date;
+  const previousStatus = taskStatus(wasRepeating ? recurringTaskEntry(previous.id, occurrenceDate) : previous);
+  const status = changed ? { done: false, skip } : previousStatus;
+  if (wasRepeating && changed) writeTaskEntry(previous.id, occurrenceDate, status);
+  if (repeatDaily) {
+    if (previous && !wasRepeating && (status.done || status.skip || recurringTaskEntry(previous.id, occurrenceDate))) {
+      writeTaskEntry(previous.id, occurrenceDate, status);
+    }
+    return { done: false, skip: null };
+  }
+  return wasRepeating && occurrenceDate !== date ? taskStatus(recurringTaskEntry(previous.id, date)) : status;
+}
 function edit(type, id, date, allowRepeat = Boolean(id)) {
   const item = id ? get(type, id) : null;
   if (id && (!item || item.deleted)) return;
-  editor = { type, id };
-  confirmation = false;
   const task = type === 'tasks';
   const name = task ? '待办' : '提醒';
   const repeating = item?.repeatDaily === true;
+  if (task && item && date && !taskRepeatsOn(item, date)) return;
+  const occurrence = task && item && date ? taskOccurrence(item, date) : item;
+  editor = { type, id, ...(task && item ? { taskDate: occurrence.date, taskSkip: taskStatus(occurrence).skip } : {}) };
+  confirmation = false;
   const deadline = item?.date ?? date ?? (view === 'calendar' ? selected : today());
   const title = formField(task ? '待办名称' : '提醒内容', `<input name="title" required maxlength="160" value="${escape(item?.title || '')}" placeholder="${task ? '要做什么？' : '例如：每日复盘'}" autocomplete="off" autofocus>`);
   const details = task ? `<div class="form-grid">
       <label class="form-field"><span data-task-date-label>${repeating ? '开始日期' : '安排日期'}</span>${dateControl({ name: 'date', value: deadline, required: repeating })}</label>
       ${formField('优先级', `<select name="priority"><option value="normal">普通</option><option value="high" ${item?.priority === 'high' ? 'selected' : ''}>高优先级</option></select>`)}
     </div>${allowRepeat ? `<label class="plan-entry-checkbox"><input type="checkbox" name="repeat-daily" ${repeating ? 'checked' : ''}>每天重复</label>` : ''}
+    ${item ? taskSkipFields(occurrence, repeating && date) : ''}
     ${renderReminderFields(repeating ? 'task-repeat' : 'task', item?.reminder)}
     ${formField('备注', `<textarea name="notes" rows="3" maxlength="5000" placeholder="可以留空">${escape(item?.notes || '')}</textarea>`)}
     <details class="custom-fields" ${item?.fields?.length ? 'open' : ''}><summary>自定义字段</summary>
@@ -1078,6 +1142,7 @@ function editorSubmit(event) {
   if (['habits', 'habitEntries', 'habitCooldowns', 'habitReviews'].includes(editor.type)) { habitEditorSubmit(event.target, form); return; }
   const title = form.get('title').trim();
   if (!title) { showError(event.target, '请填写名称。'); return; }
+  if (editor.type === 'tasks') refreshLocal();
   const previous = editor.id ? get(editor.type, editor.id) : null;
   if (editor.id && (!previous || previous.deleted)) { showError(event.target, '该记录已删除。'); return; }
   const id = editor.id || randomId();
@@ -1092,13 +1157,9 @@ function editorSubmit(event) {
       const repeatDaily = form.has('repeat-daily');
       if (repeatDaily && !date) throw new Error('每天重复需要开始日期。');
       const reminder = validateTaskReminder(readReminderFields(form, previous?.reminder?.timeZone || timezone), date, rejectPlan);
-      const done = !repeatDaily && (previous?.repeatDaily ? recurringTaskDone(id, date) : previous?.done === true);
-      details = { notes: form.get('notes'), date, priority: form.get('priority'), done,
+      const status = saveTaskOccurrenceStatus(form, previous, repeatDaily, date);
+      details = { notes: form.get('notes'), date, priority: form.get('priority'), ...status,
         fields: fields.filter((field) => field.label), reminder, repeatDaily };
-      if (repeatDaily && previous?.done && !previous.repeatDaily) {
-        const completedDate = previous.date || date;
-        writeRecords('taskEntries', [{ id: taskEntryId(id, completedDate), taskId: id, date: completedDate, done: true, deleted: false }]);
-      }
     } catch (error) { showError(event.target, error.message); return; }
   } else {
     const time = form.get('time');
@@ -1245,8 +1306,10 @@ function restoreRecords(type, records) {
       if (!Array.isArray(fields) || fields.length > 8 || fields.some((field) => !field || typeof field.label !== 'string' || !field.label.trim() || field.label.length > 24 || typeof field.value !== 'string' || field.value.length > 120)) throw new Error('字段格式不正确');
       const reminder = validateItemReminder(record.reminder, rejectPlan);
       const repeatDaily = validateTaskRepeat(record.repeatDaily, rejectPlan);
+      const skip = validateSkip(record.skip, rejectPlan);
       return { ...base, notes, date, priority, done, fields,
-        ...(repeatDaily === undefined ? {} : { repeatDaily }), ...(reminder === undefined ? {} : { reminder }) };
+        ...(repeatDaily === undefined ? {} : { repeatDaily }), ...(reminder === undefined ? {} : { reminder }),
+        ...(done ? { skip: null } : skip === undefined ? {} : { skip }) };
     }
     const { enabled, time, timeZone } = record;
     if (typeof enabled !== 'boolean' || !validTime(time) || !validZone(timeZone)) throw new Error('格式不正确');
@@ -1387,8 +1450,9 @@ function checkReminders() {
       const stamp = reminderStamp(record.reminder.timeZone, now);
       if (!stamp.endsWith(record.reminder.time)) continue;
       const date = stamp.slice(0, 10);
+      const entry = kind === 'task' && record.repeatDaily ? recurringTaskEntry(record.id, date) : null;
       const occurrenceDone = kind === 'task'
-        ? record.repeatDaily && recurringTaskDone(record.id, date)
+        ? entry?.done === true || isSkipped(entry)
         : record.kind === 'course' && planEntryLookup(record, date)?.done === true;
       const reminder = itemReminder(kind, record, date, occurrenceDone);
       if (reminder) queue(reminder.id, reminder.title, stamp);
@@ -1410,15 +1474,15 @@ document.addEventListener('click', (event) => {
   const { action, id, date, compact, plan: planId, key, layout, group, habit: habitId } = control.dataset;
   switch (action) {
     case 'new-task': edit('tasks', null, date, control.classList.contains('top-create')); break;
-    case 'edit-task': edit('tasks', id); break;
+    case 'edit-task': edit('tasks', id, date); break;
+    case 'task-skip-draft': toggleTaskSkipDraft(control); break;
     case 'toggle-task': {
       refreshLocal();
       const task = get('tasks', id);
       if (!task || task.deleted) break;
       if (taskRepeatsOn(task, date)) {
-        const entry = { id: taskEntryId(id, date), taskId: id, date, done: !recurringTaskDone(id, date), deleted: false };
-        writeRecords('taskEntries', [entry]);
-      } else if (!date && !(task.repeatDaily && task.date)) writeRecords('tasks', [{ id, done: !task.done }]);
+        writeTaskEntry(id, date, { done: !recurringTaskEntry(id, date)?.done, skip: null });
+      } else if (!date && !(task.repeatDaily && task.date)) writeRecords('tasks', [{ id, done: !task.done, skip: null }]);
       break;
     }
     case 'new-reminder': edit('reminders'); break;
@@ -1451,7 +1515,8 @@ document.addEventListener('click', (event) => {
       break;
     case 'new-habit': openHabitDialog('habits'); break;
     case 'edit-habit': openHabitDialog('habits', habitId); break;
-    case 'log-habit': openHabitDialog('habitEntries', habitId, date); break;
+    case 'log-habit': case 'skip-habit':
+      openHabitDialog('habitEntries', habitId, date, action === 'skip-habit'); break;
     case 'start-cooldown': openHabitDialog('habitCooldowns', habitId); break;
     case 'finish-cooldown': case 'skip-cooldown':
       resolveHabitCooldown(id, action === 'finish-cooldown' ? 'proceed' : 'skip'); break;
@@ -1578,6 +1643,7 @@ $('#editor-form').addEventListener('change', (event) => {
   if (event.target.name === 'reminder-enabled') updateReminderFields(event.currentTarget);
   if (event.target.name === 'repeat-daily') updateTaskRepeatFields(event.currentTarget);
   if (editor?.type === 'habits' && ['habit-kind', 'habit-mode', 'frequency', 'start-date'].includes(event.target.name)) changeHabitFields(event.currentTarget);
+  if (editor?.type === 'habitEntries' && event.target.name === 'status') changeHabitEntryFields(event.currentTarget);
 });
 $('#main-content').addEventListener('change', (event) => {
   const input = event.target;
