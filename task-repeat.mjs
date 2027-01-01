@@ -1,4 +1,4 @@
-import { isPlanDay } from './plans.js?v=92741713b582';
+import { isPlanDay } from './plans.js?v=ed249683eb05';
 
 export const taskEntryId = (taskId, date) => `${taskId}--${date}`;
 

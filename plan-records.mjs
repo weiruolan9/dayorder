@@ -1,4 +1,4 @@
-import { validateItemReminder } from './reminders.mjs?v=8bec8ba82340';
+import { validateItemReminder } from './reminders.mjs?v=bcb951ad2c8c';
 
 export const recordKinds = {
   task: 'tasks',

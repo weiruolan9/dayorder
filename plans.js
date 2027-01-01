@@ -114,10 +114,20 @@ function totalSessions(schedule) {
   let total = 0;
   for (const weekdayNumber of schedule.weekdays) {
     const firstInWeek = schedule.monday + weekdayNumber - 1;
-    const firstDate = firstInWeek < schedule.start ? firstInWeek + schedule.interval : firstInWeek;
+    const firstDate = firstInWeek + Math.ceil((schedule.start - firstInWeek) / schedule.interval) * schedule.interval;
     if (firstDate <= schedule.end) total += Math.floor((schedule.end - firstDate) / schedule.interval) + 1;
   }
   return total;
+}
+
+export function planOccurrenceCount(plan, from, to) {
+  if (plan.kind !== 'course' || plan.deleted) return 0;
+  const schedule = courseSchedule(plan);
+  return totalSessions({
+    ...schedule,
+    start: Math.max(schedule.start, dayNumber(from)),
+    end: Math.min(schedule.end, dayNumber(to)),
+  });
 }
 
 export function planProgress(plan, entries) {

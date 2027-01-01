@@ -1,19 +1,21 @@
-import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=92741713b582';
-import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=00a2e0007c2b';
-import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=716be9b1846f';
+import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=ed249683eb05';
+import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=e09da1c71950';
+import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=8c964885d5f0';
 import { dateControl } from './date-control.js?v=cd40a13bddec';
 import { readReminderFields, renderReminderFields, updateReminderFields } from './reminder-fields.js?v=e9612884f6d2';
-import { itemReminder, validateItemReminder, validateTaskReminder } from './reminders.mjs?v=8bec8ba82340';
-import { taskEntryId, taskRepeatsOn, validateTaskEntry, validateTaskRepeat } from './task-repeat.mjs?v=045d5c804187';
-import { habitCanStartCooldown, habitCooldownIsReady, habitCooldownReminder, habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitCooldown, validateHabitEntry, validateHabitReview } from './habits.mjs?v=4ac97c60bef8';
-import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=b2d65a2c4abf';
+import { itemReminder, validateItemReminder, validateTaskReminder } from './reminders.mjs?v=bcb951ad2c8c';
+import { taskEntryId, taskRepeatsOn, validateTaskEntry, validateTaskRepeat } from './task-repeat.mjs?v=749d7ff56cff';
+import { habitCanStartCooldown, habitCooldownIsReady, habitCooldownReminder, habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitCooldown, validateHabitEntry, validateHabitReview } from './habits.mjs?v=f93053316af8';
+import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=3e092e722294';
+import { dashboardDateRange, summarizeDashboard } from './dashboard-metrics.mjs?v=07dd4144480f';
+import { renderDashboard } from './dashboard-view.js?v=6c8d9804b96d';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
 const escape = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
-const titles = { today: '今天', habits: '习惯', calendar: '日历', tasks: '待办', plans: '计划', notes: '速记', reminders: '提醒' };
+const titles = { today: '今天', habits: '习惯', calendar: '日历', tasks: '待办', plans: '计划', notes: '速记', dashboard: '数据看板', reminders: '提醒' };
 const habitsEnabled = document.documentElement.dataset.habits !== 'off';
 const habitsAdvanced = document.documentElement.dataset.habits !== 'core';
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
@@ -90,6 +92,7 @@ let habitDate = today();
 let habitFilter = 'all';
 let noteGroup = ALL_NOTES;
 let noteQuery = '';
+let dashboardSelection = { period: 'week' };
 
 function getView() {
   const route = location.hash.slice(1);
@@ -573,7 +576,7 @@ function notificationPanel() {
     controls = '';
   } else if (iOS && !homeScreen) {
     heading = '从主屏幕开启系统通知';
-    message = '在 iOS 16.4 或更新版本，点 Safari「分享 → 添加到主屏幕」，从日序图标进入「提醒」开启通知。';
+    message = '在 iOS 16.4 或更新版本，点 Safari「分享 → 添加到主屏幕」，从日序图标进入「今天 → 提醒」开启通知。';
     controls = '';
   } else if (!supportsPush) {
     heading = '系统通知暂未可用';
@@ -605,7 +608,35 @@ function remindersView() {
 function habitsView() {
   return renderHabits({ habits: active('habits'), entries: active('habitEntries'), cooldowns: active('habitCooldowns'), reviews: active('habitReviews'), plans: active('plans'), date: habitDate, today: today(), filter: habitFilter, advanced: habitsAdvanced });
 }
-const viewRenderers = { today: todayView, calendar: calendarView, tasks: tasksView, plans: plansView, notes: notesView, reminders: remindersView, habits: habitsView };
+function dashboardView() {
+  const current = today();
+  const { period, draft, error } = dashboardSelection;
+  const range = dashboardSelection.range ?? dashboardDateRange(period, current);
+  return renderDashboard({ range, period, today: current, metrics: summarizeDashboard(store, range), draft, error });
+}
+const viewRenderers = { today: todayView, calendar: calendarView, tasks: tasksView, plans: plansView, notes: notesView, reminders: remindersView, habits: habitsView, dashboard: dashboardView };
+
+function refreshDashboardView(markup) {
+  const template = document.createElement('template');
+  template.innerHTML = markup;
+  for (const selector of ['#dashboard-applied-range', '.dashboard-presets', '.dashboard-metrics']) {
+    const current = $(selector);
+    const next = template.content.querySelector(selector);
+    if (current.innerHTML !== next.innerHTML) current.innerHTML = next.innerHTML;
+  }
+  const form = $('#dashboard-range-form');
+  const nextForm = template.content.querySelector('#dashboard-range-form');
+  for (const name of ['start', 'end']) {
+    const field = form.elements[name];
+    const next = nextForm.elements[name];
+    if (field.max !== next.max) field.max = next.max;
+    if (field.value !== next.value) field.value = next.value;
+  }
+  const error = form.querySelector('.form-error');
+  const nextError = nextForm.querySelector('.form-error');
+  if (error.textContent !== nextError.textContent) error.textContent = nextError.textContent;
+  error.hidden = nextError.hidden;
+}
 
 let mainMarkup = '';
 let miniCalendarMarkup = '';
@@ -615,17 +646,21 @@ function render() {
   $('#top-date').textContent = `${dateFormat.format(current)} · ${weekdayFormat.format(current)}`;
   $('#page-title').textContent = titles[view];
   $('#page-subtitle').textContent = {
-    today: fullDateFormat.format(current), calendar: '按日期查看和安排待办', tasks: '', plans: '长期任务与重复课程', notes: '', reminders: '', habits: '',
-  }[view];
+    today: fullDateFormat.format(current), calendar: '按日期查看和安排待办', plans: '长期任务与重复课程',
+  }[view] || '';
+  $('#today-reminders-link').hidden = view !== 'today';
+  $('#reminders-back').hidden = view !== 'reminders';
   const create = $('.top-create');
+  create.hidden = view === 'dashboard';
   const [createLabel, createAction] = {
     plans: ['新建计划', 'new-plan'], notes: ['写速记', 'new-note'], habits: ['新建习惯', 'new-habit'],
   }[view] || ['新建待办', 'new-task'];
   create.dataset.action = createAction;
   create.setAttribute('aria-label', createLabel);
   create.querySelector('span').textContent = createLabel;
-  for (const control of document.querySelectorAll('[data-view]')) {
-    const isActive = control.dataset.view === view;
+  const primaryView = view === 'reminders' ? 'today' : view;
+  for (const control of document.querySelectorAll('.nav-item[data-view]')) {
+    const isActive = control.dataset.view === primaryView;
     control.classList.toggle('is-active', isActive);
     if (isActive) control.setAttribute('aria-current', 'page');
     else control.removeAttribute('aria-current');
@@ -648,6 +683,8 @@ function render() {
         if (region.innerHTML !== markup) region.innerHTML = markup;
       }
       if (document.activeElement !== search && search.value !== noteQuery) search.value = noteQuery;
+    } else if (view === 'dashboard' && $('#dashboard-range-form')) {
+      refreshDashboardView(nextMain);
     } else $('#main-content').innerHTML = nextMain;
     mainMarkup = nextMain;
     $('.timeline-panel')?.style.setProperty('--timeline-days', timelineDays);
@@ -658,7 +695,7 @@ function render() {
     if (timelineScroll && $('.timeline-scroll')) $('.timeline-scroll').scrollLeft = timelineScroll;
     if (focusData?.action) {
       const replacement = Array.from($('#main-content').querySelectorAll('button[data-action]')).find((el) =>
-        ['action', 'plan', 'habit', 'key', 'date', 'layout', 'id', 'group', 'filter'].every((key) => focusData[key] === el.dataset[key]));
+        ['action', 'plan', 'habit', 'key', 'date', 'layout', 'id', 'group', 'filter', 'period'].every((key) => focusData[key] === el.dataset[key]));
       replacement?.focus({ preventScroll: true });
     }
     if (draft && $('#quick-title')) $('#quick-title').value = draft;
@@ -667,7 +704,7 @@ function render() {
       $('#quick-title').setSelectionRange(...cursor);
     }
   }
-  const fullWidth = ['calendar', 'plans', 'notes', 'habits'].includes(view);
+  const fullWidth = ['calendar', 'plans', 'notes', 'habits', 'dashboard'].includes(view);
   const nextCalendar = fullWidth ? '' : calendar(miniMonth, true);
   if (nextCalendar !== miniCalendarMarkup) {
     $('#mini-calendar').innerHTML = nextCalendar;
@@ -1392,6 +1429,14 @@ document.addEventListener('click', (event) => {
       break;
     }
     case 'task-filter': filter = control.dataset.filter; render(); break;
+    case 'dashboard-range': {
+      const { period } = control.dataset;
+      if (dashboardDateRange(period, today())) {
+        dashboardSelection = { period };
+        render();
+      }
+      break;
+    }
     case 'new-plan': editPlan(null); break;
     case 'new-course': editPlan(null, 'course'); break;
     case 'edit-plan': editPlan(planId); break;
@@ -1557,6 +1602,16 @@ function filterNotes(event) {
 }
 $('#main-content').addEventListener('input', filterNotes);
 $('#main-content').addEventListener('compositionend', filterNotes);
+function readDashboardRange(form) {
+  return { start: form.elements.start.value, end: form.elements.end.value };
+}
+$('#main-content').addEventListener('input', (event) => {
+  const form = event.target.form;
+  if (form?.id !== 'dashboard-range-form') return;
+  dashboardSelection.draft = readDashboardRange(form);
+  dashboardSelection.error = '';
+  form.querySelector('.form-error').hidden = true;
+});
 $('#sync-button').addEventListener('click', openSync);
 $('#sync-form').addEventListener('submit', (event) => { void login(event).then(preparePush); });
 $('#sync-form').addEventListener('input', (event) => {
@@ -1566,6 +1621,23 @@ $('#sync-form').addEventListener('change', (event) => {
   if (event.target.id === 'backup-file') { void importBackup(event.target.files?.[0]); event.target.value = ''; }
 });
 $('#main-content').addEventListener('submit', (event) => {
+  if (event.target.id === 'dashboard-range-form') {
+    event.preventDefault();
+    const form = event.target;
+    const range = readDashboardRange(form);
+    let error = '';
+    if (!isPlanDay(range.start) || !isPlanDay(range.end)) error = '请选择开始日期和结束日期。';
+    else if (range.start > range.end) error = '开始日期不能晚于结束日期。';
+    else if (range.end > today()) error = '统计日期不能晚于今天。';
+    if (error) {
+      dashboardSelection = { ...dashboardSelection, draft: range, error };
+      showError(form, error);
+      return;
+    }
+    dashboardSelection = { period: 'custom', range };
+    render();
+    return;
+  }
   if (event.target.id !== 'quick-task') return;
   event.preventDefault();
   const input = event.target.elements.title;

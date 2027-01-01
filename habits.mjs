@@ -1,4 +1,4 @@
-import { isPlanDay, planDate, planWeekday } from './plans.js?v=92741713b582';
+import { isPlanDay, planDate, planWeekday } from './plans.js?v=ed249683eb05';
 
 export const habitWeekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 export const habitStatuses = { standard: '标准版', minimum: '最小版', skip: '未做', rest: '休息', reduce: '已记录' };

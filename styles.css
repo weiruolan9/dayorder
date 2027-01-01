@@ -168,6 +168,7 @@ svg { display: block; width: 20px; height: 20px; flex: 0 0 auto; fill: none; str
 .page-heading h1 { margin: 0; font-size: clamp(37px, 3.3vw, 50px); line-height: 1.14; letter-spacing: -.055em; font-weight: 760; }
 .page-heading p { margin: 9px 0 0; color: var(--muted); font-size: 14px; font-weight: 535; line-height: 1.5; }
 .page-heading p:empty { display: none; }
+.page-reminder-action { min-height: 44px; flex: 0 0 auto; }
 .right-rail { display: grid; gap: 18px; }
 .right-rail > :empty { display: none; }
 
