@@ -49,6 +49,12 @@ let syncSoon = 0;
 let sessionBusy = false;
 let registration = null;
 let subscription = null;
+let systemPushAvailable = !cloudApi;
+const supportsPush = !deviceOnly && isSecureContext && (!iOS || homeScreen)
+  && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let pushRegistered = false;
+const devicePushId = supportsPush ? readStorage('push-device') || randomId() : '';
+if (supportsPush) writeStorage('push-device', devicePushId);
 let editor = null;
 let filter = 'open';
 let confirmation = false;
@@ -236,10 +242,14 @@ async function refreshSession() {
     const session = await api('session');
     connectionLost = false;
     authenticated = session.authenticated;
+    if (cloudApi) systemPushAvailable = session.pushSupported === true;
     if (authenticated) {
       useAccount();
       await sync();
-    } else updateStatus();
+    } else {
+      pushRegistered = false;
+      render();
+    }
   } catch {
     connectionLost = true;
     updateStatus();
@@ -519,31 +529,34 @@ function tasksView() {
   </section>`;
 }
 function notificationPanel() {
-  let heading = '在此设备接收通知';
-  let message = '开启后，日序在后台也能发送定时通知。';
-  let controls = button('enable-push', '开启通知', 'reminders');
-  if (deviceOnly || cloudApi) {
+  let heading = '系统通知';
+  let message = '在这台设备开启后，锁屏或关闭日序时也能收到每日提醒。';
+  let controls = button('enable-push', '开启系统通知', 'reminders');
+  if (deviceOnly) {
     heading = '页面内提醒';
     message = '日序在屏幕上打开时会显示提醒。';
     controls = '';
   } else if (iOS && !homeScreen) {
-    heading = '先把日序添加到主屏幕';
-    message = '在 iPhone 的 Safari 中点「分享 → 添加到主屏幕」，从图标打开日序，再开启通知。';
+    heading = '从主屏幕开启系统通知';
+    message = '在 iOS 16.4 或更新版本，点 Safari「分享 → 添加到主屏幕」，从日序图标进入「提醒」开启通知。';
     controls = '';
-  } else if (!isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+  } else if (!supportsPush) {
     heading = '系统通知暂未可用';
-    message = '系统通知需要支持网页推送的浏览器及 HTTPS 地址。日序打开时仍可显示提醒。';
+    message = iOS ? 'iPhone 需要 iOS 16.4 或更新版本。日序打开时仍可显示提醒。' : '系统通知需要支持网页推送的浏览器及 HTTPS 地址。日序打开时仍可显示提醒。';
     controls = '';
   } else if (!authenticated) {
-    message = '连接同步后，可以在这台设备开启后台通知。';
+    message = '连接同步后，可以在这台设备开启系统通知。';
     controls = button('open-sync', '连接同步', 'sync');
   } else if (Notification.permission === 'denied') {
-    message = '通知已被系统关闭。请在系统或浏览器的通知设置中允许日序发送通知。';
+    message = iOS ? '请到 iPhone「设置 → 通知 → 日序」开启允许通知。' : '请在系统或浏览器的通知设置中允许日序发送通知。';
     controls = '';
-  } else if (subscription) {
+  } else if (subscription && pushRegistered) {
     heading = '本机通知已开启';
-    message = '提醒由服务端定时发送，已开启通知的设备都可接收。';
+    message = '页面关闭后也会按设定时间发送。可以先发一条测试通知。';
     controls = `${button('test-push', '发送测试', '')}${button('disable-push', '关闭本机通知', '')}`;
+  } else if (!systemPushAvailable || !registration || !publicKey) {
+    message = '正在连接通知服务。日序打开时仍可显示提醒。';
+    controls = button('refresh-push', '重新连接', 'sync');
   }
   return `<section class="panel notification-panel"><div class="reminder-icon">${icon('reminders')}</div><div class="notification-copy"><h2>${heading}</h2><p>${message}</p>${controls ? `<div class="notification-actions">${controls}</div>` : ''}</div></section>`;
 }
@@ -899,7 +912,9 @@ async function login(event) {
       if (!session.token) throw new Error('同步服务未返回会话。');
       accessToken = session.token;
       writeStorage('token', accessToken);
+      systemPushAvailable = session.pushSupported === true;
     }
+    pushRegistered = false;
     authenticated = true;
     connectionLost = false;
     useAccount();
@@ -927,6 +942,7 @@ async function logOut() {
     await api('logout', {});
     if (cloudApi) { accessToken = null; writeStorage('token', null); }
     authenticated = false;
+    pushRegistered = false;
     mode = 'device';
     store = storedRecords(mode);
     writeStorage('account', null);
@@ -1002,56 +1018,79 @@ function pushKey(value) {
 }
 let pushBusy = false;
 let publicKey = null;
+let preparingPush = null;
 async function initPush() {
   if (!('serviceWorker' in navigator)) return;
   try {
     await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
     registration = await navigator.serviceWorker.ready;
-    if (!deviceOnly && !cloudApi && registration.pushManager) subscription = await registration.pushManager.getSubscription();
+    if (supportsPush && registration.pushManager) subscription = await registration.pushManager.getSubscription();
     render();
   } catch { /* Offline shell and push are optional when the platform disallows workers. */ }
 }
 async function preparePush() {
-  if (cloudApi || !authenticated || !('PushManager' in window)) return;
-  try {
-    if (!publicKey) publicKey = pushKey((await api('push/key')).publicKey);
-  } catch { /* Retry when the user enables notifications. */ }
+  if (!supportsPush || !authenticated || !systemPushAvailable || pushBusy) return;
+  if (preparingPush) return preparingPush;
+  preparingPush = (async () => {
+    try {
+      if (!publicKey) publicKey = pushKey((await api('push/key')).publicKey);
+      if (subscription && !pushRegistered && Notification.permission === 'granted') {
+        const activeKey = subscription.options?.applicationServerKey;
+        const keyBytes = activeKey && new Uint8Array(activeKey);
+        if (keyBytes && (publicKey.length !== keyBytes.length || !publicKey.every((byte, index) => byte === keyBytes[index]))) {
+          await subscription.unsubscribe();
+          subscription = null;
+        } else {
+          await api('push/subscribe', { ...subscription.toJSON(), deviceId: devicePushId });
+          pushRegistered = true;
+        }
+      }
+    } catch { /* The notification panel offers a retry. */ }
+    finally { preparingPush = null; render(); }
+  })();
+  return preparingPush;
 }
 async function enablePush() {
   if (pushBusy || !authenticated) return;
+  if (!registration || !publicKey || !systemPushAvailable) return;
   pushBusy = true;
   try {
-    if (!registration || !publicKey) {
-      await preparePush();
-      if (registration && publicKey) toast('请再次点「开启通知」。');
-      else toast('通知服务暂未就绪，请稍后再试。', true);
-      return;
-    }
     // Calling subscribe directly from the tap also preserves the gesture in Safari.
     const next = subscription || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey });
-    try { await api('push/subscribe', next.toJSON()); }
+    try { await api('push/subscribe', { ...next.toJSON(), deviceId: devicePushId }); }
     catch (error) { if (!subscription) await next.unsubscribe(); throw error; }
     subscription = next;
+    pushRegistered = true;
     toast('已开启本机通知');
   } catch (error) {
-    toast(error.name === 'NotAllowedError' ? '请允许日序发送通知。' : '开启通知失败，请检查网络后重试。', true);
+    toast(error.name === 'NotAllowedError' ? '请允许日序发送通知。' : error.status ? error.message : '开启通知失败，请检查网络后重试。', true);
   } finally { pushBusy = false; render(); }
 }
 async function disablePush(notify = true) {
-  if (!subscription) return;
-  const current = subscription;
-  await api('push/unsubscribe', { endpoint: current.endpoint });
-  await current.unsubscribe();
-  subscription = null;
-  if (notify) toast('已关闭本机通知');
-  render();
-}
-async function testPush() {
   if (!subscription || pushBusy) return;
   pushBusy = true;
-  try { await api('push/test', { endpoint: subscription.endpoint }); toast('测试通知已发送'); }
-  catch { toast('测试通知发送失败，请重新开启通知。', true); }
-  finally { pushBusy = false; }
+  const current = subscription;
+  try {
+    await api('push/unsubscribe', { endpoint: current.endpoint });
+    subscription = null;
+    pushRegistered = false;
+    await current.unsubscribe();
+    if (notify) toast('已关闭本机通知');
+  } finally { pushBusy = false; render(); }
+}
+async function testPush() {
+  if (!subscription || !pushRegistered || pushBusy) return;
+  pushBusy = true;
+  try { await api('push/test', { endpoint: subscription.endpoint }); toast('测试通知已发送，请查看系统通知。'); }
+  catch (error) {
+    if (error.status === 410 || error.status === 404) {
+      const previous = subscription;
+      subscription = null;
+      pushRegistered = false;
+      await previous?.unsubscribe().catch(() => {});
+    }
+    toast(error.status ? error.message : '测试通知发送失败，请检查网络后重试。', true);
+  } finally { pushBusy = false; render(); }
 }
 
 const seenReminders = new Set();
@@ -1059,7 +1098,7 @@ const clockFormats = new Map();
 function checkReminders() {
   if (document.visibilityState !== 'visible') return;
   if (today() !== lastDay) { lastDay = today(); render(); }
-  if (subscription && authenticated && !connectionLost && navigator.onLine) return;
+  if (pushRegistered && authenticated && !connectionLost && navigator.onLine) return;
   const now = new Date();
   const due = [];
   for (const item of active('reminders').filter((reminder) => reminder.enabled)) {
@@ -1179,6 +1218,7 @@ document.addEventListener('click', (event) => {
     case 'enable-push': void enablePush(); break;
     case 'disable-push': void disablePush().catch(() => toast('关闭通知失败，请稍后重试。', true)); break;
     case 'test-push': void testPush(); break;
+    case 'refresh-push': void refreshSession().then(preparePush); break;
   }
 });
 $('#editor-dialog').addEventListener('close', () => { editor = null; $('#editor-dialog').classList.remove('note-dialog'); });
@@ -1224,6 +1264,7 @@ window.addEventListener('storage', (event) => {
   if (cloudApi && event.key === `${storagePrefix}-token`) {
     accessToken = readStorage('token');
     authenticated = false;
+    pushRegistered = false;
     void refreshSession().then(preparePush);
   } else if (event.key === `${storagePrefix}-mode`) {
     mode = readStorage('mode') === 'account' ? 'account' : 'device';

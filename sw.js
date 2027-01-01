@@ -1,6 +1,6 @@
 const BASE_URL = new URL(self.registration.scope);
 const CACHE_PREFIX = `dayorder-shell:${encodeURIComponent(BASE_URL.pathname)}:`;
-const CACHE_NAME = `${CACHE_PREFIX}7`;
+const CACHE_NAME = `${CACHE_PREFIX}8`;
 const SHELL_PATHS = [
   './',
   './index.html',
@@ -88,7 +88,7 @@ function notificationUrl(value) {
       // Open the app if a notification contains an invalid address.
     }
   }
-  return BASE_URL.href;
+  return new URL('./#reminders', BASE_URL).href;
 }
 
 self.addEventListener('push', (event) => {
