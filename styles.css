@@ -318,9 +318,12 @@ svg { display: block; width: 20px; height: 20px; flex: 0 0 auto; fill: none; str
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   background: #f0f3ee;
   color: #4a6558;
-  border-radius: 999px;
+  border-radius: 7px;
   padding: 3px 7px;
   font-size: 10px;
   line-height: 1.2;
@@ -533,26 +536,30 @@ textarea { min-height: 86px; resize: vertical; }
   .right-rail > :only-child { grid-column: span 2; }
 }
 
-@media (max-width: 620px) {
+@media (max-width: 620px), (max-height: 500px) and (pointer: coarse) {
   .sidebar, .top-date { display: none; }
   .app-main { margin-left: 0; }
-  .app-topbar { padding: calc(7px + env(safe-area-inset-top)) 18px 7px; min-height: calc(64px + env(safe-area-inset-top)); }
+  .app-topbar {
+    padding: calc(8px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+    min-height: calc(66px + env(safe-area-inset-top));
+    gap: 9px;
+  }
   .mobile-brand { display: inline-flex; gap: 8px; padding: 0; }
   .mobile-brand .brand-mark { width: 32px; height: 32px; border-radius: 10px; }
   .mobile-brand .brand-mark svg { width: 19px; height: 19px; }
   .mobile-brand .brand-name { font-size: 18px; letter-spacing: .03em; }
-  .top-actions { gap: 3px; }
-  .sync-button { padding-inline: 9px; font-size: 11px; gap: 5px; }
+  .top-actions { flex-wrap: wrap; justify-content: flex-end; gap: 5px; min-width: 0; }
+  .sync-button { padding-inline: 8px; font-size: 12px; gap: 5px; }
   .sync-button svg { width: 17px; height: 17px; }
   .top-create { padding-inline: 11px; font-size: 12px; gap: 4px; }
   .top-create svg { width: 15px; height: 15px; }
-  .page-layout { gap: 17px; padding: 23px 16px calc(78px + env(safe-area-inset-bottom)); }
+  .page-layout { gap: 17px; padding: 23px max(16px, env(safe-area-inset-right)) calc(82px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
   .page-heading { margin-bottom: 17px; }
   .page-heading h1 { font-size: 37px; }
   .page-heading p { margin-top: 6px; font-size: 13px; }
   .hero-card { min-height: 171px; margin-bottom: 22px; border-radius: 19px; padding: 18px; }
   .hero-content { width: 68%; }
-  .hero-illustration { width: 43%; }
+  .hero-illustration { width: 36%; }
   .hero-title, .hero-card h2 { font-size: 25px; }
   .hero-summary { font-size: 12px; margin-top: 7px; }
   .hero-progress-label { margin-top: 10px; }
@@ -566,25 +573,57 @@ textarea { min-height: 86px; resize: vertical; }
     z-index: 3;
     inset: auto 0 0;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 5px;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 3px;
     align-items: center;
     padding: 5px max(12px, env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     background: #fafbf8f7;
     border-top: 1px solid var(--line);
     backdrop-filter: blur(14px);
   }
-  .mobile-nav .nav-item { flex-direction: column; justify-content: center; gap: 2px; min-height: 49px; padding: 4px; font-size: 10.5px; text-align: center; }
+  .mobile-nav .nav-item { flex-direction: column; justify-content: center; gap: 3px; min-height: 51px; min-width: 0; padding: 4px 2px; font-size: 11px; text-align: center; }
   .mobile-nav .nav-item svg { width: 21px; height: 21px; }
+  .keyboard-open .mobile-nav { visibility: hidden; }
   .toast-root { bottom: calc(70px + env(safe-area-inset-bottom)); right: 16px; }
   .main-content .calendar-card { padding: 13px; }
   .main-content .calendar-card .calendar-grid { gap: 4px; }
-  dialog { width: min(100% - 24px, 465px); max-height: min(82dvh, 730px); border-radius: 21px; }
-  dialog form { padding: 17px; }
+  dialog {
+    --form-inset: 16px;
+    width: min(465px, calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right))));
+    max-height: min(730px, calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    overflow: auto;
+    scroll-padding: 12px 0 76px;
+    border-radius: 21px;
+  }
+  dialog form { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: var(--form-inset); }
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .dialog-heading .icon-button { width: 44px; height: 44px; }
+  #editor-form > .dialog-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin: 0 calc(-1 * var(--form-inset)) calc(-1 * var(--form-inset));
+    padding: 9px var(--form-inset) 11px;
+    border-top: 1px solid var(--line);
+    background: var(--white);
+  }
+}
+
+@media (max-height: 500px) and (pointer: coarse) {
+  .page-layout { padding-top: 15px; }
+  .mobile-nav { padding-block: 3px max(4px, env(safe-area-inset-bottom)); }
+  .mobile-nav .nav-item { min-height: 44px; }
+}
+
+.keyboard-open :is(#editor-dialog, #sync-dialog)[open] {
+  position: fixed;
+  inset-block: calc(var(--keyboard-top) + 8px) auto;
+  margin-block: 0;
+  max-height: calc(var(--keyboard-height) - 16px);
 }
 
 @media (max-width: 355px) {
-  .app-topbar, .page-layout { padding-inline: 12px; }
+  .app-topbar, .page-layout { padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)); }
   .top-actions { gap: 0; }
   .sync-button { column-gap: 3px; padding-inline: 6px; }
   .top-create { padding-inline: 8px; }
@@ -650,9 +689,17 @@ textarea { min-height: 86px; resize: vertical; }
 .custom-field input { min-height: 40px; }
 .custom-field .icon-button { width: 31px; }
 
-@media (max-width: 620px) {
+@media (max-width: 620px), (max-height: 500px) and (pointer: coarse) {
   .right-rail { display: none; }
   .hero-content { width: 62%; }
   .quick-task { gap: 7px; padding-left: 11px; }
-  .quick-task .button { padding-inline: 11px; }
+  .quick-task .button { min-height: 44px; padding-inline: 11px; }
+  .custom-field { grid-template-columns: minmax(0, 1fr) 44px; margin-bottom: 10px; }
+  .custom-field [name="field-value"] { grid-row: 2; grid-column: 1 / -1; }
+  .custom-field .icon-button { grid-column: 2; grid-row: 1; width: 44px; height: 44px; }
+  .task-check, .task-row > .icon-button, .reminder-switch { min-width: 44px; min-height: 44px; }
+  .calendar-heading .icon-button, .calendar-controls button.calendar-reset { min-width: 44px; min-height: 44px; }
+  .main-content .calendar-card .calendar-cell { min-height: 44px; }
+  .notification-copy { min-width: 0; }
+  .notification-actions .button, .backup-actions .button { min-height: 44px; }
 }

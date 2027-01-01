@@ -45,21 +45,17 @@ dialog.note-dialog { width: min(100% - 32px, 565px); }
 .notes-editor-details > label:has(> select) { overflow: clip; overflow-clip-margin: 3px; }
 .notes-editor-details select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (hover: hover) { .note-card:hover { border-color: #b5cbbc; } }
-@media (max-width: 620px) {
-  .mobile-nav { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .notes-controls { gap: 7px; }
-  .notes-controls-actions .button { padding-inline: 8px; gap: 3px; font-size: 12px; }
+@media (max-width: 620px), (max-height: 500px) and (pointer: coarse) {
+  .notes-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .notes-search { max-width: none; }
+  .notes-controls-actions .button { min-height: 44px; padding-inline: 11px; gap: 5px; font-size: 12px; }
   .notes-controls-actions .button svg { width: 14px; height: 14px; }
-  .notes-controls-actions { gap: 3px; }
+  .notes-controls-actions { justify-content: flex-start; gap: 6px; }
   .notes-groups { gap: 6px; margin-bottom: 13px; }
-  .notes-chip { min-height: 38px; padding-inline: 10px; }
+  .notes-chip { min-height: 44px; padding-inline: 10px; }
   .notes-list { grid-template-columns: minmax(0, 1fr); gap: 9px; }
   .note-card { min-height: 98px; padding: 12px; }
-  dialog.note-dialog { width: min(100% - 24px, 565px); max-height: min(730px, calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
+  dialog.note-dialog { width: min(565px, calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right)))); }
   .notes-editor-details { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .note-editor-body { height: clamp(116px, 22dvh, 166px); min-height: 116px; }
-}
-@media (max-width: 375px) {
-  .notes-controls { flex-wrap: wrap; }
-  .notes-controls-actions { justify-content: flex-start; }
 }

@@ -401,19 +401,28 @@ button.plan-copy, button.plan-entry-copy {
   .timeline-session:hover::before, .timeline-step:hover::before { transform: scale(1.1); }
   :is(button.plan-copy, button.plan-entry-copy):hover .plan-name { color: var(--accent); }
 }
-@media (max-width: 620px) {
-  .mobile-nav { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
-  .plans-toolbar { gap: 9px; }
-  .plans-views .filter-chip { padding-inline: 10px; }
-  .plans-period { gap: 3px; }
+@media (max-width: 620px), (max-height: 500px) and (pointer: coarse) {
+  .plans-toolbar { gap: 10px; }
+  .plans-views .filter-chip { min-height: 44px; padding-inline: 12px; }
+  .plans-period { width: 100%; justify-content: flex-end; gap: 5px; }
+  .plans-period :is(.icon-button, .button) { min-height: 44px; }
   .plan-period-label { padding-inline: 5px; font-size: 12px; }
-  .plans-period .icon-button { width: 34px; }
-  .timeline-panel { --plan-label-width: 113px; --timeline-cell-width: 38px; border-radius: 15px; }
-  .timeline-header-label, .timeline-label { padding-inline: 8px 5px; }
+  .plans-period .icon-button { width: 44px; }
+  .timeline-panel { --plan-label-width: clamp(124px, 34vw, 146px); --timeline-cell-width: 44px; border-radius: 15px; }
+  .timeline-header-label, .timeline-label { padding-inline: 10px 7px; }
+  .timeline-plan-button :is(strong, .plan-name) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+  .timeline-step-date { font-size: 11px; }
+  .timeline-step-label, .timeline-session, .timeline-step { min-height: 44px; }
   .timeline-legend { padding-inline: 11px; }
   .plan-card { padding: 11px 12px; }
+  .plan-date-grid { grid-template-columns: minmax(0, 1fr); }
+  .plan-step-line { grid-template-columns: minmax(0, 1fr) 44px; gap: 6px; padding-block: 6px; }
+  .plan-step-line + .plan-step-line { border-top: 1px solid var(--line); }
+  .plan-step-line [name="step-title"] { grid-column: 1 / -1; }
+  .plan-step-line .icon-button { width: 44px; height: 44px; }
+  .plan-step-actions .button { min-height: 44px; }
   .plan-weekdays { gap: 4px; }
-  .plan-weekday { font-size: 11px; }
+  .plan-weekday { font-size: 12px; min-height: 44px; }
 }
 .plan-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 15px; }
 .plan-card-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }

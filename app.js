@@ -552,7 +552,7 @@ function notificationPanel() {
     controls = '';
   } else if (subscription && pushRegistered) {
     heading = '本机通知已开启';
-    message = '页面关闭后也会按设定时间发送。可以先发一条测试通知。';
+    message = '锁屏或退出日序仍可收提醒。手机关机期间，云端会请求保留通知 24 小时。';
     controls = `${button('test-push', '发送测试', '')}${button('disable-push', '关闭本机通知', '')}`;
   } else if (!systemPushAvailable || !registration || !publicKey) {
     message = '正在连接通知服务。日序打开时仍可显示提醒。';
@@ -1222,6 +1222,33 @@ document.addEventListener('click', (event) => {
   }
 });
 $('#editor-dialog').addEventListener('close', () => { editor = null; $('#editor-dialog').classList.remove('note-dialog'); });
+
+const viewport = window.visualViewport;
+const mobileLayout = matchMedia('(max-width: 620px), (max-height: 500px) and (pointer: coarse)');
+let lastKeyboardHeight = 0;
+function fitKeyboard() {
+  if (!viewport) return;
+  const root = document.documentElement;
+  const occupied = root.clientHeight - viewport.height;
+  const active = document.activeElement;
+  const inputFocused = active?.matches('textarea, input:not([type="checkbox"], [type="radio"], [type="date"], [type="time"], [type="file"])');
+  const keyboard = mobileLayout.matches && viewport.scale < 1.1 && occupied > 100 && (inputFocused || lastKeyboardHeight > 0);
+  root.classList.toggle('keyboard-open', keyboard);
+  if (keyboard) {
+    root.style.setProperty('--keyboard-top', `${viewport.offsetTop}px`);
+    root.style.setProperty('--keyboard-height', `${viewport.height}px`);
+    if (Math.abs(lastKeyboardHeight - viewport.height) > 8 && inputFocused && active.closest('dialog')) {
+      active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+  lastKeyboardHeight = keyboard ? viewport.height : 0;
+}
+if (viewport) {
+  viewport.addEventListener('resize', fitKeyboard);
+  viewport.addEventListener('scroll', fitKeyboard);
+  document.addEventListener('focusin', () => requestAnimationFrame(fitKeyboard));
+  document.addEventListener('focusout', () => requestAnimationFrame(fitKeyboard));
+}
 $('#editor-form').addEventListener('submit', editorSubmit);
 $('#editor-form').addEventListener('change', (event) => {
   if (event.target.name === 'plan-kind') setPlanKind(event.target.value);
