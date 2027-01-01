@@ -44,7 +44,8 @@ function markButtons(habit, date, entry) {
   if (entry) {
     if (habitSkipped(entry)) return `<span class="habit-mark is-skipped">已跳过</span>${button('log-habit', '修改', data)}`;
     const amount = (entry.status === 'reduce' || entry.amount > 0) ? ` · ${entry.amount}${escape(habit.unit)}` : '';
-    return `<span class="habit-mark ${habitDone(entry) ? 'is-done' : ''}">${habitStatuses[entry.status]}${amount}</span>${button('log-habit','修改', data)}`;
+    const tone = habitDone(entry) ? ' is-done' : entry.status === 'reduce' ? ' is-logged' : '';
+    return `<span class="habit-mark${tone}">${habitStatuses[entry.status]}${amount}</span>${button('log-habit','修改', data)}`;
   }
   const skip = button('skip-habit', '跳过', data, 'button-quiet');
   if (habit.kind === 'reduce') return button('log-habit', '记今天的用量', data, 'button-primary') + skip;
@@ -61,8 +62,9 @@ export function renderHabitToday({ habits, entries, date }) {
       const trigger = habits.find(({ id }) => id === habit.triggerHabitId);
       const ready = !skipped && trigger && habitDone(entryFor(entries, trigger, date));
       const recovery = !entry && habitRecovery(habit, entries, date);
-      return `<li class="habit-today-row"><div class="habit-today-copy"><strong>${escape(habit.title)}</strong>
-        ${cue ? `<span>${escape(cue)}</span>` : ''}${ready ? `<span class="habit-recovery">${escape(trigger.title)}已完成，可以接着做这一项。</span>` : ''}
+      const tone = skipped ? ' is-skipped' : habitDone(entry) ? ' is-done' : '';
+      return `<li class="habit-today-row${tone}"><div class="habit-today-copy"><strong>${escape(habit.title)}</strong>
+        ${cue ? `<span${skipped ? ' class="habit-skip-reason"' : ''}>${escape(cue)}</span>` : ''}${ready ? `<span class="habit-recovery">${escape(trigger.title)}已完成，可以接着做这一项。</span>` : ''}
         ${recovery ? `<span class="habit-recovery">今天接着做${habit.minimum ? `，先${escape(habit.minimum)}` : ''}。</span>` : ''}</div>
         <div class="habit-actions">${markButtons(habit,date,entry)}</div></li>`;
     }).join('')}</ul>` : `<div class="list-empty"><strong>${habits.length ? '今天没有待做的习惯' : '从一个小动作开始'}</strong>${habits.length ? '' : button('new-habit','添加习惯','','button-primary')}</div>`}
@@ -87,8 +89,8 @@ function cooldownList(habit, cooldowns, week, today, now) {
       const outcome = item.status === 'proceed' ? '已决定继续' : '已放弃';
       return `<li class="habit-cooldown-row"><div class="habit-today-copy">
         <strong>${escape(item.title || '冷静期')}</strong>
-        ${waiting ? `<span>到期 ${cooldownTimeFormat.format(deadline)} · <span data-cooldown-deadline="${deadline}">${cooldownRemaining(deadline, now)}</span></span>`
-          : `<span>${outcome} · ${cooldownTimeFormat.format(item.startedAt)} 开始</span>`}
+        ${waiting ? `<span>到期 ${cooldownTimeFormat.format(deadline)} · <strong class="habit-cooldown-status" data-cooldown-deadline="${deadline}">${cooldownRemaining(deadline, now)}</strong></span>`
+          : `<span><strong class="habit-cooldown-status${item.status === 'proceed' ? ' is-done' : ''}">${outcome}</strong> · ${cooldownTimeFormat.format(item.startedAt)} 开始</span>`}
       </div>${waiting ? `<div class="habit-actions">${button('finish-cooldown', '继续', `${id} data-cooldown-finish-at="${deadline}" ${now < deadline ? 'disabled' : ''}`)}${button('skip-cooldown', '放弃', id, 'button-quiet')}</div>` : ''}</li>`;
     }).join('')}</ul>` : ''}</section>`;
 }
@@ -102,10 +104,11 @@ function habitCard(habit, entries, cooldowns, plans, date, today, now) {
   const period = habit.endDate ? `${habit.startDate} 至 ${habit.endDate}` : `${habit.startDate} 起`;
   const state = today < habit.startDate ? ' · 未开始' : habit.endDate && today > habit.endDate ? ' · 已结束' : schedule?.paused ? ' · 已暂停' : '';
   const type = cooldown ? '按需触发' : habit.kind === 'reduce' ? '减少型习惯' : '养成型习惯';
-  const summary = habit.kind === 'reduce' ? `本周 ${week.amount}${escape(habit.unit)} / 上限 ${week.limit}${escape(habit.unit)}${week.logged ? week.withinLimit ? ` · 已记录 ${week.logged} 天` : ' · 已超上限' : ' · 暂无用量记录'}`
-    : `按计划完成 ${week.credited}/${week.target} 次${week.minimum ? ` · 最小版 ${week.minimum} 次` : ''}${week.missed ? ` · 错过 ${week.missed} 次` : ''}`;
+  const summary = habit.kind === 'reduce'
+    ? `本周 <strong class="${week.withinLimit ? 'habit-summary-amount' : 'habit-summary-over'}">${week.amount}${escape(habit.unit)}</strong> / 上限 ${week.limit}${escape(habit.unit)}${week.logged ? week.withinLimit ? ` · 已记录 ${week.logged} 天` : ' · <span class="habit-summary-over">已超上限</span>' : ' · 暂无用量记录'}`
+    : `按计划完成 <strong${week.credited ? ' class="habit-summary-done"' : ''}>${week.credited}/${week.target}</strong> 次${week.minimum ? ` · 最小版 ${week.minimum} 次` : ''}${week.missed ? ` · <span class="habit-summary-missed">错过 ${week.missed} 次</span>` : ''}`;
   return `<article class="habit-card" ${actions}>
-    <div class="section-heading"><div class="habit-today-copy"><h2>${escape(habit.title)}</h2><span>${type}${state}${!cooldown && habit.time ? ` · ${habit.time} 提醒` : ''}</span><span>${period}</span></div>${button('edit-habit','编辑',actions)}</div>
+    <div class="section-heading"><div class="habit-today-copy"><h2>${escape(habit.title)}</h2><span>${type}${schedule?.paused ? `<strong class="habit-state-paused">${state}</strong>` : state}${!cooldown && habit.time ? ` · ${habit.time} 提醒` : ''}</span><span>${period}</span></div>${button('edit-habit','编辑',actions)}</div>
     ${habit.standard ? `<p class="habit-detail">${escape(habit.standard)}</p>` : ''}
     ${!cooldown && habit.minimum ? `<p class="habit-detail">最小版 · ${escape(habit.minimum)}</p>` : ''}
     ${habit.identity ? `<p class="habit-detail">${escape(habit.identity)}</p>` : ''}
@@ -118,7 +121,8 @@ function habitCard(habit, entries, cooldowns, plans, date, today, now) {
       const skipped = habitSkipped(entry);
       const status = skipped ? '已跳过' : entry ? habitStatuses[entry.status] : due ? '待记录' : '无安排';
       const enabled = day <= today && (entry || (!cooldown && schedule));
-      return `<button type="button" class="habit-day${due ? ' is-due' : ''}${habitDone(entry) ? ' is-done' : ''}${skipped ? ' is-skipped' : ''}" data-action="log-habit" ${attrs(habit,day)} ${enabled ? '' : 'disabled'} aria-label="${shortDate(day)} ${status}"><span>${habitWeekdays[index].slice(1)}</span><strong>${shortDate(day)}</strong><small>${skipped ? '跳过' : entry?.status === 'reduce' ? escape(String(entry.amount)) : habitDone(entry) ? '✓' : entry ? status : '·'}</small></button>`;
+      const tone = skipped ? ' is-skipped' : habitDone(entry) ? ' is-done' : entry?.status === 'reduce' ? ' is-logged' : '';
+      return `<button type="button" class="habit-day${due ? ' is-due' : ''}${tone}" data-action="log-habit" ${attrs(habit,day)} ${enabled ? '' : 'disabled'} ${day === today ? 'aria-current="date"' : ''} aria-label="${shortDate(day)} ${status}"><span>${habitWeekdays[index].slice(1)}</span><strong>${shortDate(day)}</strong><small>${skipped ? '跳过' : entry?.status === 'reduce' ? escape(String(entry.amount)) : habitDone(entry) ? '✓' : entry ? status : '·'}</small></button>`;
     }).join('')}</div>` : ''}
   </article>`;
 }

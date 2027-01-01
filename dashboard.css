@@ -6,7 +6,7 @@
   border-radius: 16px;
   background: var(--white);
 }
-.dashboard-range { display: grid; gap: 12px; }
+.dashboard-range { display: grid; gap: 12px; border-color: var(--accent-line); }
 .dashboard-range-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 12px; }
 .dashboard-range-heading h2 { margin: 0; font-size: 16px; }
 .dashboard-applied-range {
@@ -14,13 +14,21 @@
   flex-wrap: wrap;
   gap: 2px 5px;
   margin: 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--accent-tint);
   color: var(--accent-dark);
-  font-weight: 680;
+  font-weight: 700;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .dashboard-presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .dashboard-presets .filter-chip { min-height: 44px; padding-inline: 10px; white-space: nowrap; }
+.dashboard-presets .filter-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--white);
+}
 .dashboard-range-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -31,7 +39,31 @@
 .dashboard-range-form .form-error { grid-column: 1 / -1; margin: 0; }
 .dashboard-apply { grid-column: 1 / -1; justify-self: end; min-height: 44px; }
 .dashboard-metrics { display: grid; gap: 12px; }
-.dashboard-card { display: grid; align-content: start; gap: 10px; }
+.dashboard-card {
+  --metric-ink: var(--accent-dark);
+  --metric-tint: var(--accent-tint);
+  --metric-line: var(--accent-line);
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  border-color: var(--metric-line);
+  background: linear-gradient(180deg, var(--metric-tint), var(--white) 118px);
+}
+.dashboard-card[data-metric="tasks"] {
+  --metric-ink: var(--blue-ink);
+  --metric-tint: var(--blue-tint);
+  --metric-line: var(--blue-line);
+}
+.dashboard-card[data-metric="plans"] {
+  --metric-ink: var(--violet-ink);
+  --metric-tint: var(--violet-tint);
+  --metric-line: var(--violet-line);
+}
+.dashboard-card[data-metric="notes"] {
+  --metric-ink: var(--amber-ink);
+  --metric-tint: var(--amber-tint);
+  --metric-line: var(--amber-line);
+}
 .dashboard-card-title { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--ink); font-size: 15px; }
 .dashboard-card-title span {
   display: grid;
@@ -40,22 +72,31 @@
   height: 28px;
   place-items: center;
   border-radius: 8px;
-  background: var(--accent-tint);
-  color: var(--accent-dark);
+  background: var(--white);
+  color: var(--metric-ink);
 }
 .dashboard-card-title svg { width: 16px; height: 16px; }
 .dashboard-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; }
 .dashboard-value {
-  color: var(--accent-dark);
+  color: var(--metric-ink);
   font-size: clamp(24px, 6.5vw, 36px);
-  font-weight: 730;
+  font-weight: 760;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.dashboard-value[aria-label="暂无统计数据"] { color: var(--muted); }
 .dashboard-count, .dashboard-breakdown, .dashboard-rule { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .dashboard-count, .dashboard-breakdown { font-variant-numeric: tabular-nums; }
-.dashboard-breakdown { display: flex; flex-wrap: wrap; gap: 2px 9px; color: var(--accent-dark); }
+.dashboard-breakdown { display: flex; flex-wrap: wrap; gap: 2px 9px; }
+.dashboard-skips {
+  justify-self: start;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: var(--amber-tint);
+  color: var(--amber-ink);
+  font-weight: 650;
+}
 .dashboard-progress {
   appearance: none;
   -webkit-appearance: none;
@@ -64,12 +105,12 @@
   overflow: hidden;
   border: 0;
   border-radius: 999px;
-  background: #e9eee8;
-  color: var(--accent);
+  background: var(--metric-tint);
+  color: var(--metric-ink);
 }
-.dashboard-progress::-webkit-progress-bar { background: #e9eee8; }
-.dashboard-progress::-webkit-progress-value { border-radius: 999px; background: var(--accent); }
-.dashboard-progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
+.dashboard-progress::-webkit-progress-bar { background: var(--metric-tint); }
+.dashboard-progress::-webkit-progress-value { border-radius: 999px; background: var(--metric-ink); }
+.dashboard-progress::-moz-progress-bar { border-radius: 999px; background: var(--metric-ink); }
 
 @media (min-width: 390px) {
   .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

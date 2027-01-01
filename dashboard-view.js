@@ -30,7 +30,7 @@ function cardTitle(title, icon) {
 
 function completionCard(title, icon, metric, description, breakdown = '') {
   const { completed, total, skipped } = metric;
-  return `<article class="dashboard-card">
+  return `<article class="dashboard-card" data-metric="${icon}">
     ${cardTitle(title, icon)}
     <div class="dashboard-result">
       <strong class="dashboard-value"${total ? '' : ' aria-label="暂无统计数据"'}>${total ? rate(metric) : '—'}</strong>
@@ -43,7 +43,8 @@ function completionCard(title, icon, metric, description, breakdown = '') {
 }
 
 function skippedCount(metric, unit) {
-  return `<p class="dashboard-breakdown">已跳过 ${numberFormat.format(metric.skipped ?? 0)} ${unit}</p>`;
+  const skipped = metric.skipped ?? 0;
+  return `<p class="dashboard-breakdown${skipped ? ' dashboard-skips' : ''}">已跳过 ${numberFormat.format(skipped)} ${unit}</p>`;
 }
 
 export function renderDashboard({ range, period, today, metrics, error = '', draft = range }) {
@@ -79,7 +80,7 @@ export function renderDashboard({ range, period, today, metrics, error = '', dra
       ${completionCard('习惯完成率', 'habits', habits, '按应打卡次数计算，最小版也算完成。减少型以记录用量为完成。', skippedCount(habits, '次') + cooldowns)}
       ${completionCard('待办完成率', 'tasks', tasks, '按安排日期计算，重复待办每天算一项。', skippedCount(tasks, '项'))}
       ${completionCard('计划完成率', 'plans', plans, '长期计划按结束日计算，课程按每次上课日期计算。', planBreakdown)}
-      <article class="dashboard-card">
+      <article class="dashboard-card" data-metric="notes">
         ${cardTitle('速记数量', 'notes')}
         <div class="dashboard-result"><strong class="dashboard-value">${numberFormat.format(notes.count)}</strong><span class="dashboard-count">条</span></div>
         <p class="dashboard-rule">按速记填写的日期统计。</p>

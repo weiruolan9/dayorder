@@ -7,9 +7,9 @@ import { itemReminder, validateItemReminder, validateTaskReminder } from './remi
 import { taskEntryId, taskRepeatsOn, validateTaskEntry, validateTaskRepeat } from './task-repeat.mjs?v=e6d8e57cc4b9';
 import { isSkipped, SKIP_REASON_LIMIT, validateSkip } from './skips.mjs?v=39709a0a41ca';
 import { habitCanStartCooldown, habitCooldownIsReady, habitCooldownReminder, habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitCooldown, validateHabitEntry, validateHabitReview } from './habits.mjs?v=e5c1f6b17d8e';
-import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=31a9415e361e';
+import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=a92c25850722';
 import { dashboardDateRange, summarizeDashboard } from './dashboard-metrics.mjs?v=0d4aaed73f7a';
-import { renderDashboard } from './dashboard-view.js?v=069f6a004ee9';
+import { renderDashboard } from './dashboard-view.js?v=bbf530bfa092';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
@@ -333,18 +333,31 @@ function tasksForDay(tasks, date) {
     return !task.repeatDaily && task.date === date ? [task] : [];
   });
 }
+function isTaskOverdue(task, date) {
+  return !task.repeatDaily && Boolean(task.date) && task.date < date && !task.done && !isSkipped(task);
+}
 function taskRows(tasks) {
+  const current = today();
   return `<ul class="task-list">${sortTasks(tasks).map((task) => {
     const occurrence = task.repeatDaily && task.date ? `data-date="${escape(task.date)}"` : '';
     const attrs = `data-id="${escape(task.id)}" ${occurrence}`;
-    const skip = isSkipped(task) ? '<span class="task-tag">已跳过</span>' : '';
-    const dateText = task.date ? (task.date === today() ? '今天' : dateFormat.format(fromKey(task.date))) : '未安排日期';
+    const skipped = isSkipped(task);
+    const overdue = isTaskOverdue(task, current);
+    const rowState = task.done ? ' is-completed'
+      : skipped ? ' is-skipped'
+      : overdue ? ' is-overdue'
+      : task.priority === 'high' ? ' is-priority' : '';
+    const skip = skipped ? '<span class="task-tag is-skipped">已跳过</span>' : '';
+    const dateState = overdue ? ' is-overdue' : task.date === current ? ' is-today' : '';
+    const dateText = task.date
+      ? `<time class="task-date${dateState}" datetime="${escape(task.date)}">${overdue ? '逾期 · ' : ''}${task.date === current ? '今天' : dateFormat.format(fromKey(task.date))}</time>`
+      : '未安排日期';
     const fields = (task.fields || []).slice(0, 2).map(({ label, value }) => `<span class="task-tag">${escape(label)}${value ? ` · ${escape(value)}` : ''}</span>`).join('');
-    return `<li class="task-row${task.done ? ' is-completed' : ''}">
+    return `<li class="task-row${rowState}">
       <button type="button" class="task-check" role="checkbox" aria-checked="${task.done}" aria-label="${escape(task.title)}" data-action="toggle-task" ${attrs}>${icon('check')}</button>
       <button type="button" class="task-copy" data-action="edit-task" ${attrs}>
         <span class="task-title">${escape(task.title)}</span>
-        <span class="task-meta">${icon('calendar')}${dateText}${skip}${task.repeatDaily ? '<span class="task-tag">每天重复</span>' : ''}${task.priority === 'high' ? '<span class="task-tag is-high">高优先级</span>' : ''}${fields}</span>
+        <span class="task-meta">${icon('calendar')}${dateText}${skip}${task.repeatDaily ? '<span class="task-tag is-repeat">每天重复</span>' : ''}${task.priority === 'high' ? '<span class="task-tag is-high">高优先级</span>' : ''}${fields}</span>
       </button>${iconButton('edit-task', '编辑待办', 'more', attrs)}
     </li>`;
   }).join('')}</ul>`;
@@ -374,10 +387,11 @@ function planEntryLookup(plan, key) {
 function planEntryRow(plan, entry, withPlan = false) {
   const title = withPlan && entry.kind === 'step' ? `${plan.title} · ${entry.title}` : entry.title;
   const attrs = planAttrs(plan.id, entry.key);
-  return `<li class="plan-entry${entry.done ? ' is-done' : ''}">
+  const date = entry.date ? `<time datetime="${escape(entry.date)}">${dayLabel(entry.date)}</time>` : '未安排日期';
+  return `<li class="plan-entry${entry.done ? ' is-done' : ''}" data-kind="${entry.kind}">
     <button type="button" class="task-check" role="checkbox" aria-checked="${entry.done}" aria-label="${escape(title)}" data-action="toggle-plan-entry" ${attrs}>${icon('check')}</button>
     <button type="button" class="plan-entry-copy" data-action="edit-plan-entry" ${attrs}>
-      <span class="plan-name">${escape(title)}</span><span class="plan-entry-date">${entry.date ? dayLabel(entry.date) : '未安排日期'}${entry.notes ? ` · ${escape(entry.notes)}` : ''}</span>
+      <span class="plan-name">${escape(title)}</span><span class="plan-entry-date">${date}${entry.notes ? ` · ${escape(entry.notes)}` : ''}</span>
     </button>${iconButton('edit-plan-entry', '编辑完成记录', 'more', attrs)}</li>`;
 }
 function dayPlansSection(day, heading, { scheduledOnly = false } = {}) {
@@ -539,11 +553,11 @@ function todayView() {
   const current = today();
   const tasks = active('tasks');
   const due = tasksForDay(tasks, current);
-  const overdue = tasks.filter((task) => !task.repeatDaily && task.date && task.date < current && !task.done && !isSkipped(task));
+  const overdue = tasks.filter((task) => isTaskOverdue(task, current));
   const scheduled = due.filter((task) => !isSkipped(task));
   const done = scheduled.filter((task) => task.done).length;
   const count = scheduled.length - done;
-  const summary = count ? `还有 ${count} 项待办` : scheduled.length ? '今日待办已完成' : due.length ? '今日待办均已跳过' : '今天还没有待办';
+  const summary = count ? `还有 <strong class="hero-count">${count}</strong> 项待办` : scheduled.length ? '今日待办已完成' : due.length ? '今日待办均已跳过' : '今天还没有待办';
   return `<article class="hero-card">
     <div class="hero-content"><p class="hero-eyebrow">今日进度</p>
       <h2 class="hero-title">${summary}</h2>
@@ -560,7 +574,7 @@ function todayView() {
     </form>
     ${due.length ? taskRows(due) : empty('暂无待办', 'inbox', '在上方输入一件事，加入今天。')}
   </section>${habitsEnabled ? renderHabitToday({ habits: active('habits'), entries: active('habitEntries'), date: current }) : ''}
-  ${dayPlansSection(current, '今日计划', { scheduledOnly: true })}${overdue.length ? `<section class="task-section">${section('已逾期')}${taskRows(overdue)}</section>` : ''}`;
+  ${dayPlansSection(current, '今日计划', { scheduledOnly: true })}${overdue.length ? `<section class="task-section task-overdue">${section('已逾期')}${taskRows(overdue)}</section>` : ''}`;
 }
 function calendarView() {
   const tasks = tasksForDay(active('tasks'), selected);
