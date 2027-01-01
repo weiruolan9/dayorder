@@ -68,6 +68,8 @@ const devicePushId = supportsPush ? readStorage('push-device') || randomId() : '
 if (supportsPush) writeStorage('push-device', devicePushId);
 let editor = null;
 let filter = 'open';
+let taskScope = 'ordinary';
+let planTaskFilter = 'open';
 let confirmation = false;
 let toastTimer;
 
@@ -351,12 +353,13 @@ function taskRows(tasks) {
 const planKinds = { project: '长期任务', course: '重复课程' };
 const dayLabel = (day) => dateFormat.format(fromKey(day));
 const shortDay = (day) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
-function sameDayPlans(day) {
+function sameDayPlans(day, scheduledOnly) {
   const entries = active('planEntries');
   return active('plans').flatMap((plan) => {
     if (plan.kind === 'project' && !planActiveOn(plan, day)) return [];
-    const scheduled = planEntriesFor(plan, entries, day, day).filter((entry) => entry.date === day);
-    if (!scheduled.length && (plan.kind === 'course' || plan.done)) return [];
+    const scheduled = planEntriesFor(plan, entries, day, day).filter((entry) =>
+      entry.date === day && (!scheduledOnly || !plan.done || entry.done));
+    if (!scheduled.length && (scheduledOnly || plan.kind === 'course' || plan.done)) return [];
     return [{ plan, scheduled }];
   });
 }
@@ -377,8 +380,8 @@ function planEntryRow(plan, entry, withPlan = false) {
       <span class="plan-name">${escape(title)}</span><span class="plan-entry-date">${entry.date ? dayLabel(entry.date) : '未安排日期'}${entry.notes ? ` · ${escape(entry.notes)}` : ''}</span>
     </button>${iconButton('edit-plan-entry', '编辑完成记录', 'more', attrs)}</li>`;
 }
-function dayPlansSection(day, heading) {
-  const plans = sameDayPlans(day);
+function dayPlansSection(day, heading, { scheduledOnly = false } = {}) {
+  const plans = sameDayPlans(day, scheduledOnly);
   if (!plans.length) return '';
   return `<section class="task-section day-plans">${section(heading)}<ul class="plan-entries">${plans.flatMap(({ plan, scheduled }) => {
     if (scheduled.length) return scheduled.map((entry) => planEntryRow(plan, entry, true));
@@ -556,7 +559,8 @@ function todayView() {
       <button class="button button-secondary" type="submit">添加</button>
     </form>
     ${due.length ? taskRows(due) : empty('暂无待办', 'inbox', '在上方输入一件事，加入今天。')}
-  </section>${habitsEnabled ? renderHabitToday({ habits: active('habits'), entries: active('habitEntries'), date: current }) : ''}${dayPlansSection(current, '今日计划')}${overdue.length ? `<section class="task-section">${section('已逾期')}${taskRows(overdue)}</section>` : ''}`;
+  </section>${habitsEnabled ? renderHabitToday({ habits: active('habits'), entries: active('habitEntries'), date: current }) : ''}
+  ${dayPlansSection(current, '今日计划', { scheduledOnly: true })}${overdue.length ? `<section class="task-section">${section('已逾期')}${taskRows(overdue)}</section>` : ''}`;
 }
 function calendarView() {
   const tasks = tasksForDay(active('tasks'), selected);
@@ -565,17 +569,57 @@ function calendarView() {
     ${tasks.length ? taskRows(tasks) : empty('这一天暂无待办', 'calendar')}
   </section>${dayPlansSection(selected, '计划安排')}`;
 }
-function tasksView() {
+function taskFilters(labels, counts, selectedFilter, action, label) {
+  return `<div class="filter-bar" aria-label="${label}">${Object.entries(labels).map(([key, title]) =>
+    `<button type="button" class="filter-chip" data-action="${action}" data-filter="${key}" aria-pressed="${key === selectedFilter}">${title}<span>${counts[key]}</span></button>`).join('')}</div>`;
+}
+function ordinaryTasksView() {
   const current = today();
   const tasks = active('tasks').map((task) => taskListOccurrence(task, current));
   const groups = { open: [], done: [], skipped: [], all: tasks };
   for (const task of tasks) groups[task.done ? 'done' : isSkipped(task) ? 'skipped' : 'open'].push(task);
   const visible = groups[filter];
   const labels = { open: '待完成', done: '已完成', skipped: '已跳过', all: '全部' };
-  return `<section class="task-section"><div class="filter-bar" aria-label="筛选待办">${Object.entries(labels).map(([key, label]) =>
-    `<button type="button" class="filter-chip" data-action="task-filter" data-filter="${key}" aria-pressed="${key === filter}">${label}<span>${groups[key].length}</span></button>`).join('')}</div>
+  const counts = Object.fromEntries(Object.entries(groups).map(([key, entries]) => [key, entries.length]));
+  return `<section class="task-section">${taskFilters(labels, counts, filter, 'task-filter', '筛选待办')}
     ${visible.length ? taskRows(visible) : empty(`暂无${filter === 'all' ? '' : labels[filter] + '的'}待办`, 'inbox')}
   </section>`;
+}
+function plannedTasksView() {
+  const start = weekStart(today());
+  const end = planDate(start, timelineDays - 1);
+  const plans = active('plans').sort((a, b) => a.startDate.localeCompare(b.startDate) || a.title.localeCompare(b.title));
+  const records = active('planEntries');
+  const counts = { open: 0, done: 0, all: 0 };
+  const groups = plans.flatMap((plan) => {
+    const course = plan.kind === 'course';
+    const entries = course ? planEntriesFor(plan, records, start, end) : planEntriesFor(plan, records);
+    const visible = entries.filter((entry) => {
+      if (!course && plan.done && !entry.done) return false;
+      const state = entry.done ? 'done' : 'open';
+      counts[state]++;
+      counts.all++;
+      return planTaskFilter === 'all' || planTaskFilter === state;
+    });
+    if (!visible.length) return [];
+    return [`<li class="plan-card"><div class="plan-card-header">
+      <button class="plan-copy" type="button" data-action="show-plan" ${planAttrs(plan.id)} aria-label="打开计划：${escape(plan.title)}">
+        <span class="plan-card-title"><strong class="plan-name">${escape(plan.title)}</strong>${planBadge(plan)}${icon('right')}</span>
+      </button>
+    </div><ul class="plan-entries">${visible.map((entry) => planEntryRow(plan, entry)).join('')}</ul></li>`];
+  });
+  const labels = { open: '待完成', done: '已完成', all: '全部' };
+  const range = plans.some((plan) => plan.kind === 'course')
+    ? `<p class="plan-meta">课次范围 · ${dayLabel(start)}至${dayLabel(end)}</p>` : '';
+  return `<section class="task-section">${taskFilters(labels, counts, planTaskFilter, 'plan-task-filter', '筛选计划待办')}${range}
+    ${groups.length ? `<ul class="plan-list">${groups.join('')}</ul>` : empty(`暂无${planTaskFilter === 'all' ? '' : labels[planTaskFilter] + '的'}计划待办`, 'plans')}
+  </section>`;
+}
+function tasksView() {
+  const scopes = { ordinary: '普通待办', plan: '计划待办' };
+  return `<div class="plans-toolbar"><div class="plans-views" role="group" aria-label="待办类型">${Object.entries(scopes).map(([key, label]) =>
+    `<button type="button" class="filter-chip" data-action="task-scope" data-scope="${key}" aria-pressed="${key === taskScope}">${label}</button>`).join('')}
+  </div></div>${taskScope === 'plan' ? plannedTasksView() : ordinaryTasksView()}`;
 }
 function notificationPanel() {
   let heading = '系统通知';
@@ -663,9 +707,10 @@ function render() {
   $('#reminders-back').hidden = view !== 'reminders';
   const create = $('.top-create');
   create.hidden = view === 'dashboard';
+  const creationView = view === 'tasks' && taskScope === 'plan' ? 'plans' : view;
   const [createLabel, createAction] = {
     plans: ['新建计划', 'new-plan'], notes: ['写速记', 'new-note'], habits: ['新建习惯', 'new-habit'],
-  }[view] || ['新建待办', 'new-task'];
+  }[creationView] || ['新建待办', 'new-task'];
   create.dataset.action = createAction;
   create.setAttribute('aria-label', createLabel);
   create.querySelector('span').textContent = createLabel;
@@ -706,7 +751,7 @@ function render() {
     if (timelineScroll && $('.timeline-scroll')) $('.timeline-scroll').scrollLeft = timelineScroll;
     if (focusData?.action) {
       const replacement = Array.from($('#main-content').querySelectorAll('button[data-action]')).find((el) =>
-        ['action', 'plan', 'habit', 'key', 'date', 'layout', 'id', 'group', 'filter', 'period'].every((key) => focusData[key] === el.dataset[key]));
+        ['action', 'plan', 'habit', 'key', 'date', 'layout', 'id', 'group', 'filter', 'period', 'scope'].every((key) => focusData[key] === el.dataset[key]));
       replacement?.focus({ preventScroll: true });
     }
     if (draft && $('#quick-title')) $('#quick-title').value = draft;
@@ -1493,6 +1538,8 @@ document.addEventListener('click', (event) => {
       break;
     }
     case 'task-filter': filter = control.dataset.filter; render(); break;
+    case 'task-scope': taskScope = control.dataset.scope; render(); break;
+    case 'plan-task-filter': planTaskFilter = control.dataset.filter; render(); break;
     case 'dashboard-range': {
       const { period } = control.dataset;
       if (dashboardDateRange(period, today())) {
@@ -1540,6 +1587,7 @@ document.addEventListener('click', (event) => {
       break;
     }
     case 'show-plan':
+      if (view === 'tasks' && taskScope === 'plan') planStart = weekStart(today());
       openedPlan = planId;
       planLayout = 'list';
       navigate('plans');
