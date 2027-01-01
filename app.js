@@ -1,6 +1,7 @@
 import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=92741713b582';
 import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=3f23bc6c1164';
-import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=e38bc43a9380';
+import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=77cea9c71955';
+import { dateControl } from './date-control.js?v=824bd5b49a51';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
@@ -441,7 +442,7 @@ function plansView() {
   return `<div class="plans-toolbar"><div class="plans-views" aria-label="查看方式">
     ${[['timeline', '时间轴'], ['list', '列表']].map(([key, label]) => `<button type="button" class="filter-chip" data-action="plan-layout" data-layout="${key}" aria-pressed="${planLayout === key}">${label}</button>`).join('')}
     </div>${plans.length ? `<div class="plans-period">${iconButton('plan-prev', '向前一周', 'left')}
-      <label class="plan-period-label">${shortDay(planStart)} — ${shortDay(end)}<input type="date" id="plan-jump-date" value="${planStart}" aria-label="跳到指定日期" title="跳到指定日期"></label>
+      ${dateControl({ id: 'plan-jump-date', value: planStart, label: '跳到指定日期', range: `${shortDay(planStart)} — ${shortDay(end)}` })}
       ${iconButton('plan-next', '向后一周', 'right')}${button('plan-current', '本周', '')}</div>` : ''}</div>
     ${plans.length ? (planLayout === 'timeline' ? timelineView(plans, entries, dates) : plansList(plans, entries, planStart, end))
       : `${empty('还没有计划', 'plans', '添加长期任务，或为课程安排重复日期。')}<div class="plan-empty-actions">${button('new-plan', '新建长期任务', 'plus')}${button('new-course', '新建重复课程', 'plus')}</div>`}`;
@@ -670,7 +671,7 @@ const rejectPlan = (message) => { throw new Error(message); };
 function stepLine({ id = randomId(), title = '', date = '' } = {}) {
   return `<div class="plan-step-line" data-key="${escape(id)}">
     <input name="step-title" aria-label="步骤名称" placeholder="例如：完成初稿" maxlength="160" value="${escape(title)}">
-    <input name="step-date" aria-label="步骤日期（可选）" type="date" value="${escape(date)}">
+    ${dateControl({ name: 'step-date', label: '步骤日期（可选）', value: date })}
     ${iconButton('remove-step', '移除步骤', 'close')}</div>`;
 }
 function setPlanKind(kind) {
@@ -693,8 +694,8 @@ function editPlan(id, requestedKind = 'project') {
   $('#editor-form').innerHTML = `${dialogHeading(plan ? '编辑计划' : '新建计划', 'close-editor')}
     ${plan ? `<div>${planBadge(plan)}</div>` : formField('计划类型', `<select name="plan-kind"><option value="project">长期任务</option><option value="course" ${kind === 'course' ? 'selected' : ''}>重复课程</option></select>`)}
     ${formField('计划名称', `<input name="title" required maxlength="160" value="${escape(plan?.title || '')}" autocomplete="off" autofocus>`)}
-    <div class="plan-date-grid">${formField('开始日期', `<input name="start-date" type="date" required value="${start}">`)}
-    <label class="form-field"><span id="plan-end-label">结束日期</span><input id="plan-end-date" name="end-date" type="date" value="${end}"></label></div>
+    <div class="plan-date-grid">${formField('开始日期', dateControl({ name: 'start-date', value: start, required: true }))}
+    <label class="form-field"><span id="plan-end-label">结束日期</span>${dateControl({ name: 'end-date', id: 'plan-end-date', value: end })}</label></div>
     <section id="plan-course-settings" class="plan-course-settings">
       ${formField('重复频率', `<select name="repeat-every"><option value="1">每周</option><option value="2" ${plan?.repeatEvery === 2 ? 'selected' : ''}>每两周</option></select>`)}
       <div class="form-field"><span>上课日</span><div class="plan-weekdays">${weekdays.map((day, index) => `<label class="plan-weekday"><input type="checkbox" name="weekday" value="${index + 1}" ${chosenDays.includes(index + 1) ? 'checked' : ''}><span>${day}</span></label>`).join('')}</div></div>
@@ -738,7 +739,7 @@ function editPlanEntry(plan, entry) {
   const course = entry.kind === 'session';
   $('#editor-form').innerHTML = `${dialogHeading(entry.kind === 'session' ? '课程记录' : '步骤记录', 'close-editor')}
     <div class="plan-edit-heading"><strong>${escape(entry.title)}</strong>${course ? `<p class="form-help">${fullDateFormat.format(fromKey(entry.date))}</p>` : ''}</div>
-    ${course ? '' : formField('步骤日期（可选）', `<input type="date" name="step-date" value="${entry.date}" min="${plan.startDate}" max="${plan.endDate}">`)}
+    ${course ? '' : formField('步骤日期（可选）', dateControl({ name: 'step-date', value: entry.date, min: plan.startDate, max: plan.endDate }))}
     <label class="plan-entry-checkbox"><input type="checkbox" name="done" ${entry.done ? 'checked' : ''}>${course ? '这节课已上完' : '这一步已完成'}</label>
     ${formField(course ? '上课笔记' : '完成记录', `<textarea name="notes" rows="5" maxlength="5000" placeholder="记录进展或下一步">\n${escape(entry.notes)}</textarea>`)}
     <p class="form-error" role="alert" hidden></p><div class="dialog-actions">${button('close-editor', '取消', '')}<button class="button button-primary" type="submit">保存记录</button></div>`;
@@ -827,12 +828,12 @@ function edit(type, id, date) {
   const deadline = item?.date ?? date ?? (view === 'calendar' ? selected : today());
   const title = formField(task ? '待办名称' : '提醒内容', `<input name="title" required maxlength="160" value="${escape(item?.title || '')}" placeholder="${task ? '要做什么？' : '例如：每日复盘'}" autocomplete="off" autofocus>`);
   const details = task ? `<div class="form-grid">
-      ${formField('安排日期', `<input name="date" type="date" value="${escape(deadline)}">`)}
+      ${formField('安排日期', dateControl({ name: 'date', value: deadline }))}
       ${formField('优先级', `<select name="priority"><option value="normal">普通</option><option value="high" ${item?.priority === 'high' ? 'selected' : ''}>高优先级</option></select>`)}
     </div>${formField('备注', `<textarea name="notes" rows="3" maxlength="5000" placeholder="可以留空">${escape(item?.notes || '')}</textarea>`)}
     <details class="custom-fields" ${item?.fields?.length ? 'open' : ''}><summary>自定义字段</summary>
       <div id="custom-field-list">${(item?.fields || []).map(customField).join('')}</div>${button('add-field', '添加字段', 'plus')}</details>`
-    : `${formField('每天几点提醒', `<input name="time" type="time" required value="${escape(item?.time || '09:00')}">`)}
+    : `${formField('每天几点提醒', dateControl({ name: 'time', type: 'time', value: item?.time || '09:00', required: true }))}
        <p class="form-help">时区：${escape(item?.timeZone || timezone)}</p>`;
   $('#editor-form').innerHTML = `${dialogHeading(`${item ? '编辑' : '新建'}${name}`, 'close-editor')}${title}${details}
     <p class="form-error" role="alert" hidden></p><div class="dialog-actions">

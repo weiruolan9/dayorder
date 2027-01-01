@@ -1,4 +1,5 @@
 import { NOTE_BODY_LIMIT, NOTE_GROUP_NAME_LIMIT } from './plan-records.mjs?v=3f23bc6c1164';
+import { dateControl } from './date-control.js?v=824bd5b49a51';
 
 export const ALL_NOTES = 'all';
 export const UNGROUPED_NOTES = 'ungrouped';
@@ -78,9 +79,7 @@ export function renderNoteEditor({ note, groups = [], date, selectedGroup }) {
     <label class="form-field"><span>标题（可选）</span><input name="title" maxlength="160" value="${escape(note?.title)}" placeholder="给这条速记起个名字" autocomplete="off"></label>
     <label class="form-field notes-body-field"><span>正文</span><textarea class="note-editor-body" name="body" rows="9" maxlength="${NOTE_BODY_LIMIT}" placeholder="写日记、记一句话，或记下突然想到的事" required ${note ? '' : 'autofocus'}>\n${escape(note?.body)}</textarea></label>
     <div class="form-grid notes-editor-details">
-      <label class="form-field"><span>日期</span><span class="note-date-control">
-        <input type="date" name="date" value="${escape(note?.date || date)}" required>${icon('calendar')}
-      </span></label>
+      <label class="form-field"><span>日期</span>${dateControl({ name: 'date', value: note?.date || date, required: true })}</label>
       <label class="form-field"><span>分组</span><select name="group-id"><option value="">未分组</option>${sortedGroups.map((group) => `<option value="${escape(group.id)}" ${group.id === groupId ? 'selected' : ''}>${escape(group.name)}</option>`).join('')}</select></label>
     </div>${editorFooter(Boolean(note))}`;
 }
