@@ -1,7 +1,8 @@
-import { validateItemReminder } from './reminders.mjs?v=f0d1e37ebf82';
+import { validateItemReminder } from './reminders.mjs?v=8bec8ba82340';
 
 export const recordKinds = {
   task: 'tasks',
+  task_entry: 'taskEntries',
   reminder: 'reminders',
   plan: 'plans',
   plan_entry: 'planEntries',
@@ -9,6 +10,7 @@ export const recordKinds = {
   note_group: 'noteGroups',
   habit: 'habits',
   habit_entry: 'habitEntries',
+  habit_cooldown: 'habitCooldowns',
   habit_review: 'habitReviews',
 };
 

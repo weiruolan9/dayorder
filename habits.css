@@ -23,6 +23,13 @@
 .habit-day.is-due { background: #fff; }
 .habit-day.is-done { background: var(--accent-tint); border-color: #b9cfbd; color: var(--accent-dark); }
 .habit-extra { display: grid; gap: 10px; }
+.habit-routine-settings, .habit-cooldown-settings { display: grid; gap: 11px; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.habit-cooldown { display: grid; gap: 8px; margin-block: 10px 4px; }
+.habit-cooldown-heading, .habit-cooldown-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.habit-cooldown-heading { color: var(--accent-dark); font-size: 13px; }
+.habit-cooldown-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.habit-cooldown-row { min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.habit-cooldown-row .habit-today-copy > strong { font-size: 13px; }
 .habit-label { display: block; color: #3e554a; font-size: 13px; font-weight: 670; margin-bottom: 5px; }
 @media (max-width: 620px), (max-height: 500px) and (pointer: coarse) {
   .habit-card { padding: 11px; }

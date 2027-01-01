@@ -2,6 +2,7 @@ import { isPlanDay, planDate, planWeekday } from './plans.js?v=92741713b582';
 
 export const habitWeekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 export const habitStatuses = { standard: '标准版', minimum: '最小版', skip: '未做', rest: '休息', reduce: '已记录' };
+export const HABIT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const reject = (message) => { throw new Error(message); };
 const identifier = (value) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value) && !value.includes('--');
 
@@ -19,15 +20,18 @@ function recordBase(record, invalid) {
 export function validateHabit(record, invalid = reject) {
   const base = recordBase(record, invalid);
   const { id, deleted } = base;
-  const { kind, startDate, schedules, time = '', timeZone = 'Asia/Shanghai' } = record;
+  const { kind, startDate, endDate, mode, notifyCooldown, schedules, time = '', timeZone = 'Asia/Shanghai' } = record;
   if (!identifier(id) || !['build', 'reduce'].includes(kind) || !isPlanDay(startDate)) invalid('习惯类型或开始日期有误。');
+  if (endDate !== undefined && endDate !== '' && (!isPlanDay(endDate) || endDate < startDate)) invalid('结束日期不能早于开始日期。');
+  if (mode !== undefined && !['routine', 'cooldown'].includes(mode)) invalid('习惯的记录方式有误。');
+  if (notifyCooldown !== undefined && typeof notifyCooldown !== 'boolean') invalid('冷静期提醒设置有误。');
   const title = text(record.title ?? '', 120, invalid).trim();
   if (!deleted && !title) invalid('请输入习惯名称。');
   if (!Array.isArray(schedules) || schedules.length < 1 || schedules.length > 400) invalid('习惯安排的格式有误。');
   const clean = schedules.map((schedule, index) => {
     if (!schedule || typeof schedule !== 'object') invalid('习惯安排的格式有误。');
     const { from, frequency, days = [], target = 1, limit = 0, paused = false } = schedule;
-    if (!isPlanDay(from) || (index ? from <= schedules[index - 1]?.from : from !== startDate)
+    if (!isPlanDay(from) || (index ? from <= schedules[index - 1]?.from : from > startDate)
       || !['daily', 'weekdays', 'weekly'].includes(frequency) || typeof paused !== 'boolean') invalid('习惯安排的日期或频率有误。');
     if (!Array.isArray(days) || days.length > 7 || days.some((day) => !Number.isInteger(day) || day < 1 || day > 7)
       || new Set(days).size !== days.length || (frequency === 'weekdays' && !days.length)) invalid('请选择至少一个星期几。');
@@ -42,7 +46,12 @@ export function validateHabit(record, invalid = reject) {
     location: 120, context: 240, reward: 160, obstacle: 240, replacement: 240 }).map(([key, size]) => [key, text(record[key] ?? '', size, invalid).trim()]));
   const { planId = '', triggerHabitId = '' } = record;
   if ((planId && !identifier(planId)) || (triggerHabitId && (!identifier(triggerHabitId) || triggerHabitId === id))) invalid('关联的计划或习惯有误。');
-  return { ...base, ...details, title, kind, startDate, schedules: clean, time, timeZone, planId, triggerHabitId };
+  return {
+    ...base, ...details, title, kind, startDate, schedules: clean, time, timeZone, planId, triggerHabitId,
+    ...(endDate === undefined ? {} : { endDate }),
+    ...(mode === undefined ? {} : { mode }),
+    ...(notifyCooldown === undefined ? {} : { notifyCooldown }),
+  };
 }
 
 export function validateHabitEntry(record, invalid = reject) {
@@ -61,19 +70,60 @@ export function validateHabitReview(record, invalid = reject) {
   return { ...base, date, keep: text(keep, 3000, invalid), adjust: text(adjust, 3000, invalid) };
 }
 
+export function validateHabitCooldown(record, invalid = reject) {
+  const base = recordBase(record, invalid);
+  const { habitId, title = '', startedAt, status } = record;
+  const latestStart = Date.UTC(10000, 0, 1) - HABIT_COOLDOWN_MS - 1;
+  if (!identifier(base.id) || !identifier(habitId) || !Number.isSafeInteger(startedAt) || startedAt < 1
+    || startedAt > latestStart || !['waiting', 'proceed', 'skip'].includes(status)) invalid('冷静期记录的格式有误。');
+  if (status === 'proceed' && !base.deleted && base.updatedAt < habitCooldownDueAt(record)) invalid('冷静期结束后才能记录继续。');
+  return { ...base, habitId, title: text(title, 120, invalid).trim(), startedAt, status };
+}
+
 export const habitEntryId = (habitId, date) => `${habitId}--${date}`;
 export const habitWeekStart = (date) => planDate(date, 1 - planWeekday(date));
 export const habitDone = (entry) => entry?.status === 'standard' || entry?.status === 'minimum';
 
 export function habitSchedule(habit, date) {
-  if (!habit || habit.deleted || date < habit.startDate) return null;
+  if (!habit || habit.deleted || date < habit.startDate || (habit.endDate && date > habit.endDate)) return null;
   return habit.schedules.findLast((schedule) => schedule.from <= date) || null;
 }
+export function habitCanStartCooldown(habit, date) {
+  if (habit?.mode !== 'cooldown') return false;
+  const schedule = habitSchedule(habit, date);
+  return Boolean(schedule && !schedule.paused);
+}
+
+export function habitCooldownDueAt(cooldown) {
+  return cooldown.startedAt + HABIT_COOLDOWN_MS;
+}
+
+export function habitCooldownIsReady(cooldown, now = Date.now()) {
+  return cooldown.status === 'waiting' && !cooldown.deleted && now >= habitCooldownDueAt(cooldown);
+}
+
+export function habitCooldownReminder(habit, cooldown, now, graceMs) {
+  if (!habit?.notifyCooldown || habit.deleted || habit.id !== cooldown.habitId || !habitCooldownIsReady(cooldown, now)) return null;
+  const dueAt = habitCooldownDueAt(cooldown);
+  if (now - dueAt >= graceMs) return null;
+  return {
+    date: new Date(dueAt).toISOString().slice(0, 10),
+    reminder: {
+      id: `habit-cooldown:${cooldown.id}`,
+      title: habit.title,
+      body: cooldown.title ? `${cooldown.title}的 24 小时冷静期已结束。` : '24 小时冷静期已结束，可以重新决定。',
+      url: './#habits',
+    },
+  };
+}
+
 export function habitDue(habit, date) {
+  if (habit?.mode === 'cooldown') return false;
   const schedule = habitSchedule(habit, date);
   return Boolean(schedule && !schedule.paused && (schedule.frequency !== 'weekdays' || schedule.days.includes(planWeekday(date))));
 }
 export function habitNext(habit, date, { includeToday = false } = {}) {
+  if (!habit || habit.deleted || habit.mode === 'cooldown') return '';
   let candidate = planDate(date, includeToday ? 0 : 1);
   if (!candidate) return '';
   if (candidate < habit.startDate) candidate = habit.startDate;
@@ -85,7 +135,8 @@ export function habitNext(habit, date, { includeToday = false } = {}) {
     const first = candidate < schedule.from ? schedule.from : candidate;
     for (let offset = 0; offset < 7; offset++) {
       const next = planDate(first, offset);
-      if (!next || (end && next >= end)) break;
+      if (!next || (habit.endDate && next > habit.endDate)) return '';
+      if (end && next >= end) break;
       if (habitDue(habit, next)) return next;
     }
   }

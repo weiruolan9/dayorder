@@ -1,4 +1,5 @@
 import { isPlanDay, planActiveOn } from './plans.js?v=92741713b582';
+import { taskRepeatsOn } from './task-repeat.mjs?v=045d5c804187';
 
 export function validateItemReminder(value, invalid) {
   if (value === undefined || value === null) return value;
@@ -18,15 +19,17 @@ export function validateTaskReminder(value, taskDate, invalid) {
   return reminder;
 }
 
-export function itemReminder(kind, record, date, isCourseDone = false) {
+export function itemReminder(kind, record, date, isOccurrenceDone = false) {
   const settings = record.reminder;
-  if (!settings?.time || record.deleted || record.done) return null;
   const task = kind === 'task';
+  const dailyTask = task && record.repeatDaily === true;
   const course = kind === 'plan' && record.kind === 'course';
-  const eligible = course
-    ? !isCourseDone && planActiveOn(record, date)
-    : date === (settings.date || (task ? record.date : record.endDate));
-  if (!eligible) return null;
+  if (!settings?.time || record.deleted || (dailyTask ? isOccurrenceDone : record.done)) return null;
+  if (course) {
+    if (isOccurrenceDone || !planActiveOn(record, date)) return null;
+  } else if (dailyTask) {
+    if (!taskRepeatsOn(record, date) || (settings.date && date < settings.date)) return null;
+  } else if (date !== (settings.date || (task ? record.date : record.endDate))) return null;
   const label = task ? '待办提醒' : course ? '上课提醒' : '计划提醒';
   return {
     id: `${kind}:${record.id}`, title: record.title, time: settings.time,
