@@ -1,16 +1,18 @@
 import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=92741713b582';
-import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=7d103eb238d4';
-import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=8a0d07315a3e';
+import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=70082c7313df';
+import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=a00be24e0227';
 import { dateControl } from './date-control.js?v=64ecfdcd6719';
+import { readReminderFields, renderReminderFields, updateReminderFields } from './reminder-fields.js?v=f2773774e778';
+import { itemReminder, validateItemReminder, validateTaskReminder } from './reminders.mjs?v=f0d1e37ebf82';
 import { habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitEntry, validateHabitReview } from './habits.mjs?v=a8fc81b03226';
-import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitEntry, renderHabitReview } from './habit-view.js?v=9eb6ec023909';
+import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitEntry, renderHabitReview } from './habit-view.js?v=aa59f9b295b0';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
 const escape = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
-const titles = { today: '今天', calendar: '日历', tasks: '待办', plans: '计划', notes: '速记', reminders: '提醒', habits: '习惯' };
+const titles = { today: '今天', habits: '习惯', calendar: '日历', tasks: '待办', plans: '计划', notes: '速记', reminders: '提醒' };
 const habitsEnabled = document.documentElement.dataset.habits !== 'off';
 const habitsAdvanced = document.documentElement.dataset.habits !== 'core';
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
@@ -540,7 +542,7 @@ function tasksView() {
 }
 function notificationPanel() {
   let heading = '系统通知';
-  let message = '在这台设备开启后，锁屏或关闭日序时也能收到每日提醒。';
+  let message = '在这台设备开启后，锁屏或关闭日序时也能收到定时提醒。';
   let controls = button('enable-push', '开启系统通知', 'reminders');
   if (deviceOnly) {
     heading = '页面内提醒';
@@ -600,9 +602,9 @@ function render() {
   create.setAttribute('aria-label', createLabel);
   create.querySelector('span').textContent = createLabel;
   for (const control of document.querySelectorAll('[data-view]')) {
-    const currentView = view === 'habits' ? 'today' : view;
-    control.classList.toggle('is-active', control.dataset.view === currentView);
-    if (control.dataset.view === currentView) control.setAttribute('aria-current', 'page');
+    const isActive = control.dataset.view === view;
+    control.classList.toggle('is-active', isActive);
+    if (isActive) control.setAttribute('aria-current', 'page');
     else control.removeAttribute('aria-current');
   }
   const nextMain = viewRenderers[view]();
@@ -694,6 +696,7 @@ function setPlanKind(kind) {
   $('#plan-end-date').required = !course;
   $('#plan-end-label').textContent = course ? '结束日期（可选）' : '结束日期';
   $('#editor-form [name=title]').placeholder = course ? '例如：口语课' : '例如：完成季度复盘';
+  updateReminderFields($('#editor-form'), kind);
 }
 function editPlan(id, requestedKind = 'project') {
   const plan = id ? get('plans', id) : null;
@@ -713,6 +716,7 @@ function editPlan(id, requestedKind = 'project') {
       ${formField('重复频率', `<select name="repeat-every"><option value="1">每周</option><option value="2" ${plan?.repeatEvery === 2 ? 'selected' : ''}>每两周</option></select>`)}
       <div class="form-field"><span>上课日</span><div class="plan-weekdays">${weekdays.map((day, index) => `<label class="plan-weekday"><input type="checkbox" name="weekday" value="${index + 1}" ${chosenDays.includes(index + 1) ? 'checked' : ''}><span>${day}</span></label>`).join('')}</div></div>
     </section>
+    ${renderReminderFields(kind, plan?.reminder)}
     <section id="plan-step-editor" class="plan-step-editor"><div class="plan-step-actions"><span>分步完成</span>${button('add-step', '添加步骤', 'plus')}</div>
       <div id="plan-steps">${(plan?.steps || []).map(stepLine).join('')}</div></section>
     ${formField('备注', `<textarea name="notes" rows="3" maxlength="5000" placeholder="可以留空">${escape(plan?.notes || '')}</textarea>`)}
@@ -738,6 +742,7 @@ function planEditorSubmit(element, data) {
       notes: data.get('notes'), steps, weekdays: kind === 'course' ? data.getAll('weekday').map(Number) : [],
       repeatEvery: kind === 'course' ? Number(data.get('repeat-every')) : 1,
       done: previous?.done ?? false, updatedAt: Date.now(), deleted: false,
+      reminder: readReminderFields(data, previous?.reminder?.timeZone || timezone),
     }, rejectPlan);
     if (view === 'plans' && (plan.startDate > planDate(planStart, timelineDays - 1) || (plan.endDate && plan.endDate < planStart))) {
       planStart = weekStart(plan.startDate);
@@ -913,10 +918,12 @@ function habitEditorSubmit(form, data) {
       const schedule = { frequency, days: frequency === 'weekdays' ? data.getAll('day').map(Number).sort() : [],
         target: frequency === 'weekly' && kind === 'build' ? Number(data.get('target')) : 1,
         limit: kind === 'reduce' ? Number(data.get('limit') || 0) : 0, paused: data.has('paused') };
-      const fields = ['title', 'standard', 'minimum', 'unit', 'identity', 'cue', 'location', 'context', 'reward', 'obstacle', 'replacement', 'time'];
+      const fields = ['title', 'standard', 'minimum', 'unit', 'identity', 'cue', 'location', 'context', 'reward', 'obstacle', 'replacement'];
       const content = Object.fromEntries(fields.map((field) => [field, data.get(field) ?? '']));
+      const timeZone = record?.timeZone || timezone;
+      const time = habitsAdvanced ? readReminderFields(data, timeZone)?.time || '' : record?.time || '';
       const habit = validateHabit({ ...reference, ...content, startDate, kind, schedules: revisedHabitSchedules(record, schedule, startDate),
-        planId: data.get('plan-id'), triggerHabitId: data.get('trigger-habit-id'), timeZone: record?.timeZone || timezone });
+        planId: data.get('plan-id'), triggerHabitId: data.get('trigger-habit-id'), time, timeZone });
       writeRecords('habits', [habit]);
       habitDate = today();
       if (view !== 'habits') navigate('habits');
@@ -937,7 +944,8 @@ function edit(type, id, date) {
   const details = task ? `<div class="form-grid">
       ${formField('安排日期', dateControl({ name: 'date', value: deadline }))}
       ${formField('优先级', `<select name="priority"><option value="normal">普通</option><option value="high" ${item?.priority === 'high' ? 'selected' : ''}>高优先级</option></select>`)}
-    </div>${formField('备注', `<textarea name="notes" rows="3" maxlength="5000" placeholder="可以留空">${escape(item?.notes || '')}</textarea>`)}
+    </div>${renderReminderFields('task', item?.reminder)}
+    ${formField('备注', `<textarea name="notes" rows="3" maxlength="5000" placeholder="可以留空">${escape(item?.notes || '')}</textarea>`)}
     <details class="custom-fields" ${item?.fields?.length ? 'open' : ''}><summary>自定义字段</summary>
       <div id="custom-field-list">${(item?.fields || []).map(customField).join('')}</div>${button('add-field', '添加字段', 'plus')}</details>`
     : `${formField('每天几点提醒', dateControl({ name: 'time', type: 'time', value: item?.time || '09:00', required: true }))}
@@ -959,15 +967,25 @@ function editorSubmit(event) {
   const title = form.get('title').trim();
   if (!title) { showError(event.target, '请填写名称。'); return; }
   const previous = editor.id ? get(editor.type, editor.id) : null;
+  if (editor.id && (!previous || previous.deleted)) { showError(event.target, '该记录已删除。'); return; }
   const id = editor.id || randomId();
   const values = form.getAll('field-value');
   const fields = form.getAll('field-label').map((label, index) => ({ label: label.trim(), value: values[index].trim() }));
   if (fields.some((field) => !field.label && field.value)) { showError(event.target, '请给填写了内容的自定义字段起个名字。'); return; }
-  const details = editor.type === 'tasks'
-    ? { notes: form.get('notes'), date: form.get('date') || '', priority: form.get('priority'), done: previous?.done ?? false, fields: fields.filter((field) => field.label) }
-    : { time: form.get('time'), enabled: previous?.enabled ?? true, timeZone: previous?.timeZone || timezone };
-  if (editor.type === 'tasks' && !validDate(details.date)) { showError(event.target, '请选择有效日期。'); return; }
-  if (editor.type === 'reminders' && !validTime(details.time)) { showError(event.target, '请选择有效时间。'); return; }
+  let details;
+  if (editor.type === 'tasks') {
+    const date = form.get('date') || '';
+    if (!validDate(date)) { showError(event.target, '请选择有效日期。'); return; }
+    try {
+      const reminder = validateTaskReminder(readReminderFields(form, previous?.reminder?.timeZone || timezone), date, rejectPlan);
+      details = { notes: form.get('notes'), date, priority: form.get('priority'), done: previous?.done ?? false,
+        fields: fields.filter((field) => field.label), reminder };
+    } catch (error) { showError(event.target, error.message); return; }
+  } else {
+    const time = form.get('time');
+    if (!validTime(time)) { showError(event.target, '请选择有效时间。'); return; }
+    details = { time, enabled: previous?.enabled ?? true, timeZone: previous?.timeZone || timezone };
+  }
   writeRecords(editor.type, [{ id, title, ...details, deleted: false }]);
   if (editor.type === 'tasks' && !details.done && view === 'tasks' && filter === 'done') { filter = 'open'; render(); }
   toast(previous ? '已保存修改' : (editor.type === 'tasks' ? '已添加待办' : '已添加每日提醒'));
@@ -1101,7 +1119,8 @@ function restoreRecords(type, records) {
       const { notes, date, priority, done, fields = [] } = record;
       if (typeof notes !== 'string' || notes.length > 5000 || !validDate(date) || !['normal', 'high'].includes(priority) || typeof done !== 'boolean') throw new Error('格式不正确');
       if (!Array.isArray(fields) || fields.length > 8 || fields.some((field) => !field || typeof field.label !== 'string' || !field.label.trim() || field.label.length > 24 || typeof field.value !== 'string' || field.value.length > 120)) throw new Error('字段格式不正确');
-      return { ...base, notes, date, priority, done, fields };
+      const reminder = validateItemReminder(record.reminder, rejectPlan);
+      return { ...base, notes, date, priority, done, fields, ...(reminder === undefined ? {} : { reminder }) };
     }
     const { enabled, time, timeZone } = record;
     if (typeof enabled !== 'boolean' || !validTime(time) || !validZone(timeZone)) throw new Error('格式不正确');
@@ -1207,29 +1226,45 @@ async function testPush() {
 
 const seenReminders = new Set();
 const clockFormats = new Map();
+function reminderStamp(timeZone, now) {
+  if (!clockFormats.has(timeZone)) clockFormats.set(timeZone, new Intl.DateTimeFormat('sv-SE', {
+    timeZone, dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23',
+  }));
+  return clockFormats.get(timeZone).format(now);
+}
 function checkReminders() {
   if (document.visibilityState !== 'visible') return;
   if (today() !== lastDay) { lastDay = today(); render(); }
   if (pushRegistered && authenticated && !connectionLost && navigator.onLine) return;
   const now = new Date();
   const due = [];
+  function queue(id, title, stamp) {
+    const key = `${id}-${stamp}`;
+    if (seenReminders.has(key) || readStorage(`shown-${id}`) === stamp) return;
+    seenReminders.add(key);
+    writeStorage(`shown-${id}`, stamp);
+    due.push(title);
+  }
   const entries = habitsEnabled ? active('habitEntries') : [];
   const habitAlerts = habitsEnabled ? active('habits').filter((habit) => habit.time) : [];
   for (const item of [...active('reminders').filter((reminder) => reminder.enabled), ...habitAlerts]) {
-    if (!clockFormats.has(item.timeZone)) clockFormats.set(item.timeZone, new Intl.DateTimeFormat('sv-SE', {
-      timeZone: item.timeZone, dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23',
-    }));
-    const stamp = clockFormats.get(item.timeZone).format(now);
+    const stamp = reminderStamp(item.timeZone, now);
     if (!stamp.endsWith(item.time)) continue;
     if (item.kind && !habitNeedsReminder(item, entries, stamp.slice(0, 10))) continue;
-    const id = item.kind ? `habit-${item.id}` : item.id;
-    const key = `${id}-${stamp}`;
-    if (seenReminders.has(key) || readStorage(`shown-${id}`) === stamp) continue;
-    seenReminders.add(key);
-    writeStorage(`shown-${id}`, stamp);
-    due.push(item.title);
+    queue(item.kind ? `habit-${item.id}` : item.id, item.title, stamp);
   }
-  if (due.length) toast(`每日提醒 · ${due.join('、')}`);
+  for (const [kind, collection] of [['task', 'tasks'], ['plan', 'plans']]) {
+    for (const record of active(collection)) {
+      if (!record.reminder?.time) continue;
+      const stamp = reminderStamp(record.reminder.timeZone, now);
+      if (!stamp.endsWith(record.reminder.time)) continue;
+      const date = stamp.slice(0, 10);
+      const courseDone = kind === 'plan' && record.kind === 'course' && planEntryLookup(record, date)?.done === true;
+      const reminder = itemReminder(kind, record, date, courseDone);
+      if (reminder) queue(reminder.id, reminder.title, stamp);
+    }
+  }
+  if (due.length) toast(`定时提醒 · ${due.join('、')}`);
 }
 
 document.addEventListener('click', (event) => {
@@ -1388,6 +1423,7 @@ if (viewport) {
 $('#editor-form').addEventListener('submit', editorSubmit);
 $('#editor-form').addEventListener('change', (event) => {
   if (event.target.name === 'plan-kind') setPlanKind(event.target.value);
+  if (event.target.name === 'reminder-enabled') updateReminderFields(event.currentTarget);
   if (editor?.type === 'habits' && ['habit-kind', 'frequency'].includes(event.target.name)) changeHabitFields(event.currentTarget);
 });
 $('#main-content').addEventListener('change', (event) => {

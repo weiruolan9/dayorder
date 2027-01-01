@@ -1,4 +1,5 @@
 import { dateControl } from './date-control.js?v=64ecfdcd6719';
+import { renderReminderFields } from './reminder-fields.js?v=f2773774e778';
 import { habitDone, habitDue, habitNeedsReminder, habitRecovery, habitSchedule, habitStatuses, habitWeek, habitWeekdays, habitWeekStart } from './habits.mjs?v=a8fc81b03226';
 import { planDate } from './plans.js?v=92741713b582';
 
@@ -90,7 +91,7 @@ export function renderHabitEditor({ habit, habits, plans, date, advanced = true 
     <div class="habit-quota-settings" ${sched.frequency === 'weekly' && kind === 'build' ? '' : 'hidden'}>${field('每周目标次数',`<input type="number" name="target" min="1" max="7" value="${sched.target}">`)}</div>
     <div class="habit-limit-settings" ${kind === 'reduce' ? '' : 'hidden'}>${field('每周用量上限',`<input type="number" name="limit" min="0" max="100000" step="0.01" value="${sched.limit}">`)}</div>
     ${field('记录单位（可选）',input('unit',habit?.unit,'次、分钟或页'))}
-    <div ${advanced ? '' : 'hidden'}>${field('提醒时间（可选）',dateControl({name:'time',type:'time',value:habit?.time||''}))}</div>
+    ${advanced ? renderReminderFields('habit', habit) : ''}
     ${habit ? `<label class="plan-entry-checkbox"><input type="checkbox" name="paused" ${(habitSchedule(habit,date)||sched).paused ? 'checked' : ''}>暂停这项习惯</label><p class="form-help">频率和上限的修改从下一周起生效。暂停或恢复从今天起生效。</p>` : ''}
     <details class="custom-fields" ${advanced ? '' : 'hidden'}><summary>触发条件、动机与关联</summary><div class="habit-extra">
       ${field('我想成为怎样的人',input('identity',habit?.identity,'例如：我想成为一个每天阅读的人'))}

@@ -1,0 +1,35 @@
+import { isPlanDay, planActiveOn } from './plans.js?v=92741713b582';
+
+export function validateItemReminder(value, invalid) {
+  if (value === undefined || value === null) return value;
+  if (typeof value !== 'object' || Array.isArray(value)) invalid('提醒设置格式有误。');
+  const { time, timeZone, date = '' } = value;
+  if (typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) invalid('请选择有效的提醒时间。');
+  if (date !== '' && !isPlanDay(date)) invalid('请选择有效的提醒日期。');
+  if (typeof timeZone !== 'string' || !/^[A-Za-z0-9_+\-/]{1,80}$/.test(timeZone)) invalid('提醒时区有误。');
+  try { new Intl.DateTimeFormat('zh-CN', { timeZone }); }
+  catch { invalid('提醒时区有误。'); }
+  return { time, timeZone, date };
+}
+
+export function validateTaskReminder(value, taskDate, invalid) {
+  const reminder = validateItemReminder(value, invalid);
+  if (reminder && !reminder.date && !taskDate) invalid('开启提醒后，请为待办填写安排日期或提醒日期。');
+  return reminder;
+}
+
+export function itemReminder(kind, record, date, isCourseDone = false) {
+  const settings = record.reminder;
+  if (!settings?.time || record.deleted || record.done) return null;
+  const task = kind === 'task';
+  const course = kind === 'plan' && record.kind === 'course';
+  const eligible = course
+    ? !isCourseDone && planActiveOn(record, date)
+    : date === (settings.date || (task ? record.date : record.endDate));
+  if (!eligible) return null;
+  const label = task ? '待办提醒' : course ? '上课提醒' : '计划提醒';
+  return {
+    id: `${kind}:${record.id}`, title: record.title, time: settings.time,
+    body: `日序 · ${label} ${settings.time}`, url: task ? './#tasks' : './#plans',
+  };
+}

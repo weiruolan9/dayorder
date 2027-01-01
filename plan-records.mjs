@@ -1,3 +1,5 @@
+import { validateItemReminder } from './reminders.mjs?v=f0d1e37ebf82';
+
 export const recordKinds = {
   task: 'tasks',
   reminder: 'reminders',
@@ -51,6 +53,8 @@ export function validatePlan(record, invalid) {
   }
   const title = text(record.title ?? '', 160, invalid).trim();
   if (!deleted && !title) invalid('请填写计划名称。');
+  const reminder = validateItemReminder(record.reminder, invalid);
+  if (kind === 'course' && reminder?.date) invalid('课程提醒按上课日期重复。');
   if (!Array.isArray(steps) || steps.length > 20 || (kind === 'course' && steps.length)) invalid('计划步骤数量有误。');
   if (!Array.isArray(weekdays) || weekdays.length > 7
     || weekdays.some((day) => !Number.isInteger(day) || day < 1 || day > 7)
@@ -72,6 +76,7 @@ export function validatePlan(record, invalid) {
   return {
     id, kind, title, notes: text(notes, 5000, invalid), startDate, endDate, steps: cleanSteps,
     weekdays: [...weekdays].sort((a, b) => a - b), repeatEvery, done, updatedAt, deleted,
+    ...(reminder === undefined ? {} : { reminder }),
   };
 }
 

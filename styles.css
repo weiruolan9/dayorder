@@ -76,6 +76,7 @@ svg { display: block; width: 20px; height: 20px; flex: 0 0 auto; fill: none; str
   transition: color .15s ease, background .15s ease;
 }
 .nav-item:is(.is-active, [aria-current="page"], .active) { background: #e1e9df; color: #244d41; font-weight: 700; }
+:root[data-habits="off"] .nav-item[data-view="habits"] { display: none; }
 @media (hover: hover) { .nav-item:hover { background: #e9ece3; color: var(--accent); } }
 
 .app-main { margin-left: var(--side-size); min-width: 0; }
@@ -475,6 +476,7 @@ dialog p { margin: 0; }
 .form-field { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; align-content: start; }
 .form-field :is(label, legend), .form-field > span:first-child { color: #3e554a; font-size: 13px; font-weight: 670; }
 .form-field :is(small, .form-help), .form-help, .dialog-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.reminder-options { display: grid; min-inline-size: 0; gap: 8px; margin: 0; padding: 0; border: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
 input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), textarea, select {
   display: block;
@@ -619,7 +621,8 @@ textarea { min-height: 86px; resize: vertical; }
     z-index: 3;
     inset: auto 0 0;
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: 3px;
     align-items: center;
     padding: 5px max(12px, env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
