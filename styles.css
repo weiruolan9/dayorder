@@ -512,6 +512,62 @@ dialog :is(input[type="date"], input[type="time"], select) { max-width: 100%; }
   color: var(--muted);
   pointer-events: none;
 }
+.week-picker, .week-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.week-picker-actions .button { min-width: 44px; min-height: 44px; }
+.week-picker-actions svg { width: 16px; height: 16px; }
+.week-picker .date-control-range {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  width: auto;
+  max-width: 100%;
+  min-height: 62px;
+  padding: 10px 32px 10px 56px;
+  border-color: var(--accent-line);
+  border-radius: 13px;
+  background: var(--accent-tint);
+  color: var(--accent-dark);
+  line-height: 1.35;
+}
+.week-picker .date-control-range:active { background: var(--accent-line); }
+.week-picker .date-control-label { font-size: 12px; font-weight: 650; }
+.week-picker .date-control-caption { font-size: 15px; font-weight: 740; font-variant-numeric: tabular-nums; word-break: keep-all; }
+.date-control-range > input[type="date"] {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  min-height: 0;
+  opacity: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.week-picker .date-control-range > svg {
+  inset-inline: 11px auto;
+  width: 34px;
+  height: 34px;
+  padding: 7px;
+  border-radius: 10px;
+  background: var(--sage);
+  color: var(--accent-dark);
+}
+.week-picker .date-control-range::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: 14px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-75%) rotate(45deg);
+  pointer-events: none;
+}
 textarea { min-height: 86px; resize: vertical; }
 .form-error, [role="alert"].form-error { color: var(--danger); font-size: 12px; line-height: 1.5; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
@@ -579,6 +635,8 @@ textarea { min-height: 86px; resize: vertical; }
   .page-heading h1 { font-size: 37px; }
   .page-heading p { margin-top: 6px; font-size: 13px; }
   .hero-card { margin-bottom: 18px; padding: 12px 14px; }
+  .week-picker { display: grid; }
+  .week-picker-actions .button { padding-inline: 9px; }
   .section-heading :is(h2, h3), .task-section-header :is(h2, h3) { font-size: 17px; }
   .task-row { padding: 7px 8px; min-height: 60px; gap: 6px; }
   .right-rail { grid-template-columns: minmax(0, 1fr); }

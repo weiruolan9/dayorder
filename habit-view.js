@@ -1,5 +1,5 @@
-import { dateControl } from './date-control.js?v=cd40a13bddec';
-import { renderReminderFields } from './reminder-fields.js?v=e9612884f6d2';
+import { dateControl, weekPicker } from './date-control.js?v=93a68a39835a';
+import { renderReminderFields } from './reminder-fields.js?v=72f20a73a858';
 import { habitCanStartCooldown, habitCooldownDueAt, habitDone, habitDue, habitNeedsReminder, habitRecovery, habitSchedule, habitSkipped, habitStatuses, habitWeek, habitWeekdays, habitWeekStart } from './habits.mjs?v=e5c1f6b17d8e';
 import { planDate } from './plans.js?v=ed249683eb05';
 import { SKIP_REASON_LIMIT } from './skips.mjs?v=39709a0a41ca';
@@ -8,7 +8,6 @@ const escape = (value = '') => String(value).replace(/[&<>"']/g, (character) => 
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
 const attrs = (habit, date) => `data-habit="${escape(habit.id)}"${date ? ` data-date="${date}"` : ''}`;
 const shortDate = (date) => `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`;
-const fullDate = (date) => `${date.slice(0, 4)}年${date.slice(5, 7)}月${date.slice(8)}日`;
 const button = (action, title, extra = '', style = 'button-secondary') => `<button type="button" class="button ${style}" data-action="${action}" ${extra}>${title}</button>`;
 const field = (title, markup) => `<label class="form-field"><span>${title}</span>${markup}</label>`;
 const heading = (title) => `<div class="dialog-heading"><h2>${title}</h2><button type="button" class="icon-button" data-action="close-editor" aria-label="关闭">${icon('close')}</button></div>`;
@@ -132,13 +131,7 @@ export function renderHabits({ habits, entries, cooldowns = [], reviews, plans, 
   const review = reviews.find(({ date }) => date === start);
   const selected = habits.filter((habit) => filter === 'all' || habitCategory(habit) === filter);
   return `<div class="habits-page"><div class="habit-toolbar">
-    <div class="habit-period">
-      ${dateControl({ id: 'habit-jump-date', value: date, max: today, label: '选择习惯日期，跳转到对应周',
-        rangeLabel: '选择日期', range: `${fullDate(start)} 至 ${fullDate(end)}` })}
-      <div class="habit-period-actions" role="group" aria-label="按周切换">
-        ${button('habit-prev', `${icon('left')}上一周`)}${button('habit-current', '本周')}${button('habit-next', `下一周${icon('right')}`, end >= today ? 'disabled' : '')}
-      </div>
-    </div>
+    ${weekPicker({ scope: 'habit', value: date, start, end, max: today, label: '选择习惯日期，跳转到对应周' })}
     <div class="filter-bar" aria-label="习惯类型" ${advanced ? '' : 'hidden'}>${[['all','全部'],['build','养成'],['reduce','减少'],['cooldown','按需']].map(([key,label]) => `<button type="button" class="filter-chip" data-action="habit-filter" data-filter="${key}" aria-pressed="${key === filter}">${label}</button>`).join('')}</div>
     </div>
     ${selected.length ? `<div class="habit-card-list">${selected.map((habit) => habitCard(habit,entries,cooldowns,plans,date,today,now)).join('')}</div>` : `<div class="list-empty"><strong>${habits.length ? '这个分类还没有习惯' : '还没有习惯'}</strong>${button('new-habit','新建习惯','','button-primary')}</div>`}

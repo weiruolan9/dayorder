@@ -1,15 +1,15 @@
 import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=ed249683eb05';
 import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=3d8d5432b06a';
-import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=e2bf81732e2f';
-import { dateControl } from './date-control.js?v=cd40a13bddec';
-import { readReminderFields, renderReminderFields, updateReminderFields } from './reminder-fields.js?v=e9612884f6d2';
+import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=6805caaad9ea';
+import { dateControl, weekPicker } from './date-control.js?v=93a68a39835a';
+import { readReminderFields, renderReminderFields, updateReminderFields } from './reminder-fields.js?v=72f20a73a858';
 import { itemReminder, validateItemReminder, validateTaskReminder } from './reminders.mjs?v=850f0f5db223';
 import { taskEntryId, taskRepeatsOn, validateTaskEntry, validateTaskRepeat } from './task-repeat.mjs?v=e6d8e57cc4b9';
 import { isSkipped, SKIP_REASON_LIMIT, validateSkip } from './skips.mjs?v=39709a0a41ca';
 import { habitCanStartCooldown, habitCooldownIsReady, habitCooldownReminder, habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitCooldown, validateHabitEntry, validateHabitReview } from './habits.mjs?v=e5c1f6b17d8e';
-import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=a92c25850722';
+import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=750a84a8d2ad';
 import { dashboardDateRange, summarizeDashboard } from './dashboard-metrics.mjs?v=0d4aaed73f7a';
-import { renderDashboard } from './dashboard-view.js?v=bbf530bfa092';
+import { renderDashboard } from './dashboard-view.js?v=9fb4536b9f29';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
@@ -496,11 +496,12 @@ function plansView() {
   const entries = active('planEntries');
   const dates = Array.from({ length: timelineDays }, (_, index) => planDate(planStart, index));
   const end = dates.at(-1);
-  return `<div class="plans-toolbar"><div class="plans-views" aria-label="查看方式">
-    ${[['timeline', '时间轴'], ['list', '列表']].map(([key, label]) => `<button type="button" class="filter-chip" data-action="plan-layout" data-layout="${key}" aria-pressed="${planLayout === key}">${label}</button>`).join('')}
-    </div>${plans.length ? `<div class="plans-period">${iconButton('plan-prev', '向前一周', 'left')}
-      ${dateControl({ id: 'plan-jump-date', value: planStart, label: '跳到指定日期', range: `${shortDay(planStart)} — ${shortDay(end)}` })}
-      ${iconButton('plan-next', '向后一周', 'right')}${button('plan-current', '本周', '')}</div>` : ''}</div>
+  return `<div class="plans-toolbar plans-date-toolbar">
+    ${plans.length ? weekPicker({ scope: 'plan', value: planStart, start: planStart, end, label: '跳到指定日期' }) : ''}
+    <div class="plans-views" aria-label="查看方式">
+      ${[['timeline', '时间轴'], ['list', '列表']].map(([key, label]) => `<button type="button" class="filter-chip" data-action="plan-layout" data-layout="${key}" aria-pressed="${planLayout === key}">${label}</button>`).join('')}
+    </div>
+  </div>
     ${plans.length ? (planLayout === 'timeline' ? timelineView(plans, entries, dates) : plansList(plans, entries, planStart, end))
       : `${empty('还没有计划', 'plans', '添加长期任务，或为课程安排重复日期。')}<div class="plan-empty-actions">${button('new-plan', '新建长期任务', 'plus')}${button('new-course', '新建重复课程', 'plus')}</div>`}`;
 }
@@ -1719,9 +1720,15 @@ $('#main-content').addEventListener('change', (event) => {
     render();
     return;
   }
-  if (input.id !== 'plan-jump-date' || !isPlanDay(input.value)) return;
+  if (input.id !== 'plan-jump-date') return;
   const target = weekStart(input.value);
-  if (target && planDate(target, timelineDays - 1)) { planStart = target; render(); }
+  if (!target || !planDate(target, timelineDays - 1)) {
+    input.value = planStart;
+    return;
+  }
+  planStart = target;
+  input.value = target;
+  render();
 });
 function filterNotes(event) {
   if (event.target.id !== 'notes-search' || event.isComposing) return;

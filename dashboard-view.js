@@ -1,4 +1,4 @@
-import { dateControl } from './date-control.js?v=cd40a13bddec';
+import { dateControl } from './date-control.js?v=93a68a39835a';
 
 const periods = [
   ['week', '近7天'], ['month', '近1个月'], ['quarter', '近3个月'], ['year', '近1年'],
