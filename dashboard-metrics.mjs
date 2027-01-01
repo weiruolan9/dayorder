@@ -1,6 +1,6 @@
-import { habitDone, habitDue, habitSchedule, habitSkipped } from './habits.mjs?v=e5c1f6b17d8e';
-import { isPlanDay, planActiveOn, planDate, planDaysBetween, planOccurrenceCount, planWeekday } from './plans.js?v=ed249683eb05';
-import { taskRepeatsOn } from './task-repeat.mjs?v=e6d8e57cc4b9';
+import { habitDone, habitDue, habitSchedule, habitSkipped } from './habits.mjs?v=691d590ac575';
+import { isPlanDay, planActiveOn, planDate, planDaysBetween, planOccurrenceCount, planRecurringStepStats, planWeekday } from './plans.js?v=ce22b5b93807';
+import { taskRepeatsOn } from './task-repeat.mjs?v=a70327bfaf57';
 import { isSkipped } from './skips.mjs?v=39709a0a41ca';
 
 const firstCalendarDay = '0000-01-01';
@@ -127,7 +127,7 @@ function cooldownStartDate(startedAt) {
 export function summarizeDashboard(records = {}, { start, end } = {}) {
   const habits = { ...emptyRate(), skipped: 0, cooldowns: emptyRate() };
   const tasks = { ...emptyRate(), skipped: 0 };
-  const plans = { ...emptyRate(), projects: emptyRate(), courses: emptyRate() };
+  const plans = { ...emptyRate(), projects: emptyRate(), courses: emptyRate(), recurringSteps: { ...emptyRate(), skipped: 0 } };
   const notes = { count: 0 };
   if (!isPlanDay(start) || !isPlanDay(end) || start > end) return { habits, tasks, plans, notes };
   const inRange = (date) => date >= start && date <= end && isPlanDay(date);
@@ -176,8 +176,15 @@ export function summarizeDashboard(records = {}, { start, end } = {}) {
     }
   }
 
-  const lessons = rows(records, 'planEntries').filter((entry) => entry.kind === 'session');
+  const planEntries = rows(records, 'planEntries');
+  const lessons = planEntries.filter((entry) => entry.kind === 'session');
   const courseEntries = indexEntries(lessons, 'planId', 'key', inRange);
+  const stepEntries = new Map();
+  for (const entry of planEntries) {
+    if (entry.kind !== 'step' || entry.deleted) continue;
+    if (!stepEntries.has(entry.planId)) stepEntries.set(entry.planId, []);
+    stepEntries.get(entry.planId).push(entry);
+  }
   for (const plan of rows(records, 'plans')) {
     if (plan.deleted) continue;
     if (plan.kind === 'course') {
@@ -186,9 +193,15 @@ export function summarizeDashboard(records = {}, { start, end } = {}) {
         if ((entry.done || entry.notes) && !planActiveOn(plan, date)) plans.courses.total++;
         if (entry.done) plans.courses.completed++;
       }
-    } else if (plan.kind === 'project' && inRange(plan.endDate)) {
-      plans.projects.total++;
-      if (plan.done) plans.projects.completed++;
+    } else if (plan.kind === 'project') {
+      if (inRange(plan.endDate)) {
+        plans.projects.total++;
+        if (plan.done) plans.projects.completed++;
+      }
+      const steps = planRecurringStepStats(plan, stepEntries.get(plan.id) ?? [], start, end);
+      plans.recurringSteps.completed += steps.completed;
+      plans.recurringSteps.total += steps.total;
+      plans.recurringSteps.skipped += steps.skipped;
     }
   }
   plans.total = plans.projects.total + plans.courses.total;

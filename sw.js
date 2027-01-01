@@ -1,6 +1,6 @@
 const BASE_URL = new URL(self.registration.scope);
 const CACHE_PREFIX = `dayorder-shell:${encodeURIComponent(BASE_URL.pathname)}:`;
-const CACHE_NAME = `${CACHE_PREFIX}85849dd2e9d6`;
+const CACHE_NAME = `${CACHE_PREFIX}a9afe262a87f`;
 const SHELL_PATHS = [
   './',
   './index.html',

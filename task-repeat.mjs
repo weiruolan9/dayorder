@@ -1,4 +1,4 @@
-import { isPlanDay } from './plans.js?v=ed249683eb05';
+import { isPlanDay } from './plans.js?v=ce22b5b93807';
 import { validateSkip } from './skips.mjs?v=39709a0a41ca';
 
 export const taskEntryId = (taskId, date) => `${taskId}--${date}`;

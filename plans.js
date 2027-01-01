@@ -1,3 +1,5 @@
+import { isSkipped } from './skips.mjs?v=39709a0a41ca';
+
 const DAY_MS = 86_400_000;
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -38,6 +40,75 @@ export function planWeekday(key) {
 
 export function planEntryId(planId, key) {
   return `${planId}--${key}`;
+}
+
+export function planStepEntryKey(stepId, date) {
+  return `${stepId}~${date}`;
+}
+
+export function planStepEntryDate(key) {
+  if (typeof key !== 'string' || key.at(-11) !== '~') return '';
+  const date = key.slice(-10);
+  return isPlanDay(date) ? date : '';
+}
+
+function monthIndex(day) {
+  const date = new Date(day * DAY_MS);
+  return date.getUTCFullYear() * 12 + date.getUTCMonth();
+}
+
+function stepSchedule(plan, step) {
+  const repeat = step.repeat;
+  if (!repeat || plan.kind !== 'project' || plan.deleted) return null;
+  const first = dayNumber(step.date);
+  const end = Math.min(dayNumber(plan.endDate), repeat.endDate ? dayNumber(repeat.endDate) : Infinity);
+  if (!Number.isFinite(first) || !Number.isFinite(end) || first > end || step.date < plan.startDate
+    || !Number.isInteger(repeat.interval) || repeat.interval < 1) return null;
+  const byMonth = repeat.frequency === 'monthly';
+  const interval = repeat.interval * (repeat.frequency === 'weekly' ? 7 : 1);
+  return { first, end, byMonth, interval };
+}
+
+function stepDay({ first, byMonth, interval }, index) {
+  const offset = index * interval;
+  if (!byMonth) return first + offset;
+  const date = new Date(first * DAY_MS);
+  const anchor = date.getUTCDate();
+  date.setUTCMonth(date.getUTCMonth() + offset + 1, 0);
+  date.setUTCDate(Math.min(anchor, date.getUTCDate()));
+  return date.getTime() / DAY_MS;
+}
+
+function stepIndexRange(schedule, from, to) {
+  if (!schedule) return null;
+  const { first, end, interval, byMonth } = schedule;
+  const min = Math.max(first, from ? dayNumber(from) : first);
+  const max = Math.min(end, to ? dayNumber(to) : end);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return null;
+  if (!byMonth) return [Math.ceil((min - first) / interval), Math.floor((max - first) / interval)];
+
+  const anchor = monthIndex(first);
+  const lower = Math.ceil((monthIndex(min) - anchor) / interval);
+  const upper = Math.floor((monthIndex(max) - anchor) / interval);
+  return [lower + Number(stepDay(schedule, lower) < min), upper - Number(stepDay(schedule, upper) > max)];
+}
+
+function countStepIndices(range) {
+  return range ? Math.max(0, range[1] - range[0] + 1) : 0;
+}
+
+export function planStepRepeatsOn(plan, step, date) {
+  return isPlanDay(date) && planStepOccurrenceCount(plan, step, date, date) > 0;
+}
+
+export function planStepOccurrenceCount(plan, step, from, to) {
+  return countStepIndices(stepIndexRange(stepSchedule(plan, step), from, to));
+}
+
+function stepDates(plan, step, from, to) {
+  const schedule = stepSchedule(plan, step);
+  const range = stepIndexRange(schedule, from, to);
+  return Array.from({ length: countStepIndices(range) }, (_, index) => dayKey(stepDay(schedule, range[0] + index)));
 }
 
 function courseSchedule(plan) {
@@ -87,23 +158,75 @@ function logsFor(plan, entries, kind) {
     .map((entry) => [entry.key, entry]));
 }
 
+const inWindow = (date, from, to) => (!from || date >= from) && (!to || date <= to);
+const meaningfulStep = (log) => Boolean(log?.done || log?.notes || isSkipped(log));
+const emptyDates = new Map();
+
+function stepLogsFor(plan, entries) {
+  const logs = new Map();
+  for (const entry of entries || []) {
+    if (entry.deleted || entry.planId !== plan.id || entry.kind !== 'step') continue;
+    const date = planStepEntryDate(entry.key);
+    const stepId = date ? entry.key.slice(0, -11) : entry.key;
+    if (!logs.has(stepId)) logs.set(stepId, { once: null, dates: new Map() });
+    const stepLogs = logs.get(stepId);
+    if (date) stepLogs.dates.set(date, entry);
+    else stepLogs.once = entry;
+  }
+  return logs;
+}
+
+function datedStepLogs(step, logs) {
+  if (!logs) return emptyDates;
+  // A legacy one-off record can seed its first occurrence until that date has a record of its own.
+  if (step.repeat && meaningfulStep(logs.once) && !logs.dates.has(step.date)) {
+    return new Map(logs.dates).set(step.date, logs.once);
+  }
+  return logs.dates;
+}
+
+function hasOnceEntry(step, logs) {
+  // Keep the recorded occurrence on the same date when turning a repeating step into a one-off.
+  return !step.repeat && (meaningfulStep(logs?.once) || !meaningfulStep(logs?.dates.get(step.date)));
+}
+
+function projectEntriesFor(plan, entries, from, to) {
+  const logsByStep = stepLogsFor(plan, entries);
+  return (plan.steps || []).flatMap((step) => {
+    const logs = logsByStep.get(step.id);
+    const datedLogs = datedStepLogs(step, logs);
+    const dates = new Set(from && to ? stepDates(plan, step, from, to) : []);
+    for (const [date, log] of datedLogs) {
+      if (meaningfulStep(log) && inWindow(date, from, to)) dates.add(date);
+    }
+
+    function row(key, date, log, recurring) {
+      return {
+        id: planEntryId(plan.id, key), kind: 'step', key, title: step.title, date,
+        stepId: step.id, recurring, done: log?.done === true, notes: log?.notes || '', skip: log?.skip ?? null,
+      };
+    }
+
+    const rows = [...dates].sort().map((date) => row(planStepEntryKey(step.id, date), date, datedLogs.get(date), true));
+    if (hasOnceEntry(step, logs) && (!step.date || inWindow(step.date, from, to))) {
+      rows.unshift(row(step.id, step.date || '', logs?.once, false));
+    }
+    return rows;
+  });
+}
+
 export function planEntriesFor(plan, entries, from, to) {
   if (plan.deleted) return [];
-  const course = plan.kind === 'course';
-  const kind = course ? 'session' : 'step';
-  const logs = logsFor(plan, entries, kind);
+  if (plan.kind !== 'course') return projectEntriesFor(plan, entries, from, to);
+  const logs = logsFor(plan, entries, 'session');
   // Keep completed sessions and notes available if the recurring schedule changes later.
-  const recordedDates = course ? [...logs].filter(([date, log]) => (log.done || log.notes)
-    && (!from || date >= from) && (!to || date <= to)).map(([date]) => date) : [];
-  const template = course
-    ? [...new Set([...planOccurrences(plan, from, to), ...recordedDates])].sort().map((date) => ({ id: date, date, title: plan.title }))
-    : (plan.steps || []).filter(({ date }) => !date || ((!from || date >= from) && (!to || date <= to)));
-
-  return template.map((item) => {
-    const log = logs.get(item.id);
+  const recordedDates = [...logs].filter(([date, log]) => (log.done || log.notes) && inWindow(date, from, to)).map(([date]) => date);
+  const dates = [...new Set([...planOccurrences(plan, from, to), ...recordedDates])].sort();
+  return dates.map((date) => {
+    const log = logs.get(date);
     return {
-      id: planEntryId(plan.id, item.id), kind, key: item.id, title: item.title,
-      date: item.date || '', done: log?.done === true, notes: log?.notes || '',
+      id: planEntryId(plan.id, date), kind: 'session', key: date, title: plan.title,
+      date, done: log?.done === true, notes: log?.notes || '',
     };
   });
 }
@@ -130,12 +253,42 @@ export function planOccurrenceCount(plan, from, to) {
   });
 }
 
+function recurringStepStats(plan, logsByStep, from, to) {
+  const stats = { completed: 0, total: 0, skipped: 0 };
+  if (plan.kind !== 'project' || plan.deleted) return stats;
+  for (const step of plan.steps || []) {
+    stats.total += planStepOccurrenceCount(plan, step, from, to);
+    for (const [date, log] of datedStepLogs(step, logsByStep.get(step.id))) {
+      if (!inWindow(date, from, to) || !meaningfulStep(log)) continue;
+      const scheduled = planStepRepeatsOn(plan, step, date);
+      if (isSkipped(log)) {
+        stats.skipped++;
+        if (scheduled) stats.total--;
+      } else {
+        if (!scheduled) stats.total++;
+        if (log.done) stats.completed++;
+      }
+    }
+  }
+  return stats;
+}
+
+export function planRecurringStepStats(plan, entries, from, to) {
+  return recurringStepStats(plan, stepLogsFor(plan, entries), from, to);
+}
+
 export function planProgress(plan, entries) {
   if (plan.kind !== 'course') {
     const steps = plan.steps || [];
-    const logs = logsFor(plan, entries, 'step');
-    const completed = steps.filter((step) => logs.get(step.id)?.done === true).length;
-    return { completed, total: steps.length, done: plan.done === true };
+    const logsByStep = stepLogsFor(plan, entries);
+    const repeating = recurringStepStats(plan, logsByStep);
+    const oneOff = steps.filter((step) => hasOnceEntry(step, logsByStep.get(step.id)));
+    const completed = oneOff.filter((step) => logsByStep.get(step.id)?.once?.done === true).length;
+    const recurring = steps.some((step) => step.repeat) || repeating.total > 0 || repeating.skipped > 0;
+    return {
+      completed: completed + repeating.completed, total: oneOff.length + repeating.total,
+      done: plan.done === true, ...(recurring ? { recurring: true } : {}),
+    };
   }
 
   const schedule = courseSchedule(plan);

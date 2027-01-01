@@ -261,6 +261,9 @@
 .timeline-step::before { width: 16px; height: 16px; border-color: var(--sage); background: var(--accent-tint); }
 .timeline-step.is-done { color: var(--white); }
 .timeline-step.is-done::before { border-color: var(--sage-ink); background: var(--sage-ink); }
+.timeline-step.is-skipped { color: var(--sand-ink); }
+.timeline-step.is-skipped::before { border-color: var(--sand-line); background: var(--sand-tint); }
+.timeline-step.is-skipped svg { width: 11px; height: 11px; }
 .timeline-track :is(.timeline-session, .timeline-step, .timeline-bar):focus-visible { outline-offset: -2px; }
 .timeline-empty {
   padding: 22px 16px;
@@ -388,9 +391,27 @@ button.plan-copy, button.plan-entry-copy {
 .plan-step-editor { padding-top: 9px; border-top: 1px solid var(--line); }
 .plan-step-line {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 34px;
+  min-width: 0;
+  gap: 8px;
+  padding-block: 8px;
+}
+.plan-step-line + .plan-step-line { border-top: 1px solid var(--line); }
+.plan-step-title, .plan-step-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
-  gap: 5px;
+  gap: 8px;
+}
+.plan-step-title { grid-template-columns: minmax(0, 1fr) auto; }
+.plan-step-settings { align-items: start; }
+.plan-step-settings select { height: 43px; padding-block: 0; }
+.plan-step-interval {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 .plan-step-line .icon-button { width: 34px; }
 .plan-step-actions { flex-wrap: wrap; justify-content: flex-start; }
@@ -413,19 +434,20 @@ button.plan-copy, button.plan-entry-copy {
   .timeline-legend { padding-inline: 11px; }
   .plan-card { padding: 11px 12px; }
   .plan-date-grid { grid-template-columns: minmax(0, 1fr); }
-  .plan-step-line { grid-template-columns: minmax(0, 1fr) 44px; gap: 6px; padding-block: 6px; }
-  .plan-step-line + .plan-step-line { border-top: 1px solid var(--line); }
-  .plan-step-line [name="step-title"] { grid-column: 1 / -1; }
   .plan-step-line .icon-button { width: 44px; height: 44px; }
   .plan-step-actions .button { min-height: 44px; }
   .plan-weekdays { gap: 4px; }
   .plan-weekday { font-size: 12px; min-height: 44px; }
+}
+@media (max-width: 375px) {
+  .plan-step-settings { grid-template-columns: minmax(0, 1fr); }
 }
 .plan-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 15px; }
 .plan-card-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .plan-notes { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; }
 .plan-entry-date { overflow-wrap: anywhere; }
 .plan-entry-date time { color: var(--sage-ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+.plan-entry-date .task-tag { margin-inline-start: 6px; }
 .plan-entry[data-kind="session"] .plan-entry-date time { color: var(--sand-ink); }
 .plan-day-icon { display: grid; place-items: center; width: 40px; min-width: 40px; color: var(--sage-ink); }
 .plan-entry-checkbox { display: flex; align-items: center; gap: 9px; min-height: 38px; font-size: 14px; }

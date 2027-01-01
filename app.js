@@ -1,15 +1,15 @@
-import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=ed249683eb05';
-import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=3d8d5432b06a';
-import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=6805caaad9ea';
+import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, planStepEntryDate, planStepEntryKey, isPlanDay } from './plans.js?v=ce22b5b93807';
+import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=b6efeb99374f';
+import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=6c238876b742';
 import { dateControl, weekPicker } from './date-control.js?v=93a68a39835a';
 import { readReminderFields, renderReminderFields, updateReminderFields } from './reminder-fields.js?v=72f20a73a858';
-import { itemReminder, validateItemReminder, validateTaskReminder } from './reminders.mjs?v=850f0f5db223';
-import { taskEntryId, taskRepeatsOn, validateTaskEntry, validateTaskRepeat } from './task-repeat.mjs?v=e6d8e57cc4b9';
+import { itemReminder, validateItemReminder, validateTaskReminder } from './reminders.mjs?v=3299c58a074a';
+import { taskEntryId, taskRepeatsOn, validateTaskEntry, validateTaskRepeat } from './task-repeat.mjs?v=a70327bfaf57';
 import { isSkipped, SKIP_REASON_LIMIT, validateSkip } from './skips.mjs?v=39709a0a41ca';
-import { habitCanStartCooldown, habitCooldownIsReady, habitCooldownReminder, habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitCooldown, validateHabitEntry, validateHabitReview } from './habits.mjs?v=e5c1f6b17d8e';
-import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=750a84a8d2ad';
-import { dashboardDateRange, summarizeDashboard } from './dashboard-metrics.mjs?v=0d4aaed73f7a';
-import { renderDashboard } from './dashboard-view.js?v=9fb4536b9f29';
+import { habitCanStartCooldown, habitCooldownIsReady, habitCooldownReminder, habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitCooldown, validateHabitEntry, validateHabitReview } from './habits.mjs?v=691d590ac575';
+import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=c03956e6abb1';
+import { dashboardDateRange, summarizeDashboard } from './dashboard-metrics.mjs?v=202d1fc87b0f';
+import { renderDashboard } from './dashboard-view.js?v=5812edab359d';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
@@ -134,12 +134,17 @@ function randomId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 function writeRecords(type, changes) {
+  return writeRecordGroups({ [type]: changes });
+}
+function writeRecordGroups(groups) {
   refreshLocal();
-  for (const change of changes) {
-    const previous = get(type, change.id);
-    const record = { ...previous, ...change, updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1) };
-    store[type] = mergeRecords(store[type], [record]);
-    if (!deviceOnly) store.pending[type] = mergeRecords(store.pending[type], [record]);
+  for (const [type, changes] of Object.entries(groups)) {
+    for (const change of changes) {
+      const previous = get(type, change.id);
+      const record = { ...previous, ...change, updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1) };
+      store[type] = mergeRecords(store[type], [record]);
+      if (!deviceOnly) store.pending[type] = mergeRecords(store.pending[type], [record]);
+    }
   }
   const saved = saveLocal();
   render();
@@ -364,15 +369,19 @@ function taskRows(tasks) {
 }
 
 const planKinds = { project: '长期任务', course: '重复课程' };
+const stepRepeatUnits = { daily: '天', weekly: '周', monthly: '个月' };
 const dayLabel = (day) => dateFormat.format(fromKey(day));
 const shortDay = (day) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
+function stepRepeatText({ frequency, interval }) {
+  if (interval === 1) return { daily: '每天', weekly: '每周', monthly: '每月' }[frequency];
+  return `每 ${interval} ${stepRepeatUnits[frequency]}`;
+}
 function sameDayPlans(day, scheduledOnly) {
   const entries = active('planEntries');
   return active('plans').flatMap((plan) => {
-    if (plan.kind === 'project' && !planActiveOn(plan, day)) return [];
     const scheduled = planEntriesFor(plan, entries, day, day).filter((entry) =>
-      entry.date === day && (!scheduledOnly || !plan.done || entry.done));
-    if (!scheduled.length && (scheduledOnly || plan.kind === 'course' || plan.done)) return [];
+      entry.date === day && (!scheduledOnly || !plan.done || entry.done || isSkipped(entry)));
+    if (!scheduled.length && (scheduledOnly || plan.kind === 'course' || plan.done || !planActiveOn(plan, day))) return [];
     return [{ plan, scheduled }];
   });
 }
@@ -381,17 +390,20 @@ function planAttrs(planId, key) {
 }
 function planBadge(plan) { return `<span class="plan-kind" data-kind="${plan.kind}">${planKinds[plan.kind]}</span>`; }
 function planEntryLookup(plan, key) {
-  const date = plan.kind === 'course' ? key : undefined;
+  const date = plan.kind === 'course' ? key : planStepEntryDate(key) || undefined;
   return planEntriesFor(plan, active('planEntries'), date, date).find((entry) => entry.key === key);
 }
 function planEntryRow(plan, entry, withPlan = false) {
   const title = withPlan && entry.kind === 'step' ? `${plan.title} · ${entry.title}` : entry.title;
   const attrs = planAttrs(plan.id, entry.key);
   const date = entry.date ? `<time datetime="${escape(entry.date)}">${dayLabel(entry.date)}</time>` : '未安排日期';
-  return `<li class="plan-entry${entry.done ? ' is-done' : ''}" data-kind="${entry.kind}">
-    <button type="button" class="task-check" role="checkbox" aria-checked="${entry.done}" aria-label="${escape(title)}" data-action="toggle-plan-entry" ${attrs}>${icon('check')}</button>
+  const skipped = isSkipped(entry);
+  const status = skipped ? '<span class="task-tag is-skipped">已跳过</span>' : '';
+  const label = entry.recurring ? `${title} · ${dayLabel(entry.date)}` : title;
+  return `<li class="plan-entry${entry.done ? ' is-done' : skipped ? ' is-skipped' : ''}" data-kind="${entry.kind}">
+    <button type="button" class="task-check" role="checkbox" aria-checked="${entry.done}" aria-label="${escape(label)}" data-action="toggle-plan-entry" ${attrs}>${icon('check')}</button>
     <button type="button" class="plan-entry-copy" data-action="edit-plan-entry" ${attrs}>
-      <span class="plan-name">${escape(title)}</span><span class="plan-entry-date">${date}${entry.notes ? ` · ${escape(entry.notes)}` : ''}</span>
+      <span class="plan-name">${escape(title)}</span><span class="plan-entry-date">${date}${status}${entry.notes ? ` · ${escape(entry.notes)}` : ''}</span>
     </button>${iconButton('edit-plan-entry', '编辑完成记录', 'more', attrs)}</li>`;
 }
 function dayPlansSection(day, heading, { scheduledOnly = false } = {}) {
@@ -412,7 +424,7 @@ function planPeriodText(plan) {
 }
 function planProgressText(plan, progress) {
   if (plan.kind === 'course') return progress.total === null ? `已上 ${progress.completed} 节` : `已上 ${progress.completed} / ${progress.total} 节`;
-  if (progress.total) return `${progress.done ? '已完成 · ' : ''}${progress.completed} / ${progress.total} 步`;
+  if (progress.total) return `${progress.done ? '已完成 · ' : ''}${progress.completed} / ${progress.total} ${progress.recurring ? '次' : '步'}`;
   return progress.done ? '已完成' : (plan.endDate < today() ? '已过结束日期' : plan.startDate > today() ? '未开始' : '进行中');
 }
 function timelineView(plans, entries, dates) {
@@ -427,7 +439,7 @@ function timelineView(plans, entries, dates) {
     if (project && (plan.startDate > last || plan.endDate < first)) return '';
     const attrs = planAttrs(plan.id);
     const progress = planProgress(plan, entries);
-    const items = project ? planEntriesFor(plan, entries) : planEntriesFor(plan, entries, first, last);
+    const items = planEntriesFor(plan, entries, first, last);
     if (!project && !items.length) return '';
 
     let marks;
@@ -443,18 +455,30 @@ function timelineView(plans, entries, dates) {
       }).join('');
     }
 
-    const steps = project ? [...items].sort((a, b) => (a.date || '9999-99-99').localeCompare(b.date || '9999-99-99')) : [];
+    const steps = project ? [...plan.steps].sort((a, b) => (a.date || '9999-99-99').localeCompare(b.date || '9999-99-99')) : [];
+    const singleSteps = project ? new Map(planEntriesFor(plan, entries).filter((entry) => !entry.recurring).map((entry) => [entry.key, entry])) : new Map();
+    const stepItems = new Map(steps.map(({ id }) => [id, []]));
+    for (const entry of items) {
+      if (columns.has(entry.date)) stepItems.get(entry.stepId)?.push(entry);
+    }
     const stepRows = steps.map((step) => {
       const date = step.date;
-      const column = columns.get(date);
       const dateText = date ? `${date.slice(0, 4) === today().slice(0, 4) ? '' : `${date.slice(0, 4)}/`}${shortDay(date)}` : '未排期';
-      const label = `${step.title} · ${date ? fullDateFormat.format(fromKey(date)) : '未安排日期'}${step.done ? ' · 已完成' : ''}`;
-      const stepAttrs = planAttrs(plan.id, step.key);
-      const dateLine = date ? `<time class="timeline-step-date${column ? ' is-in-window' : ''}" datetime="${date}">${dateText}</time>` : `<span class="timeline-step-date">${dateText}</span>`;
-      return `<div class="timeline-row timeline-step-row${step.done ? ' is-done' : ''}">
-        <div class="timeline-label"><button class="timeline-step-label" type="button" data-action="edit-plan-entry" ${stepAttrs} title="${escape(label)}" aria-label="${escape(label)}">
+      const repeat = step.repeat ? stepRepeatText(step.repeat) : '';
+      const entry = singleSteps.get(step.id);
+      const label = `${step.title} · ${repeat ? `${repeat} · ` : ''}${date ? fullDateFormat.format(fromKey(date)) : '未安排日期'}${entry?.done ? ' · 已完成' : ''}`;
+      const stepAttrs = planAttrs(plan.id, entry?.key);
+      const dateClass = `timeline-step-date${columns.has(date) ? ' is-in-window' : ''}`;
+      const dateLine = date ? `<time class="${dateClass}" datetime="${date}">${repeat ? `${repeat} · ` : ''}${dateText}${repeat ? ' 起' : ''}</time>` : `<span class="${dateClass}">${dateText}</span>`;
+      const markers = stepItems.get(step.id).map((item) => {
+        const skipped = isSkipped(item);
+        const name = `${item.title} · ${fullDateFormat.format(fromKey(item.date))}${item.done ? ' · 已完成' : skipped ? ' · 已跳过' : ''}`;
+        return `<button class="timeline-step${item.done ? ' is-done' : skipped ? ' is-skipped' : ''}" type="button" data-action="edit-plan-entry" ${planAttrs(plan.id, item.key)} title="${escape(name)}" aria-label="${escape(name)}" data-column="${columns.get(item.date)}">${item.done ? icon('check') : skipped ? icon('close') : ''}</button>`;
+      }).join('');
+      return `<div class="timeline-row timeline-step-row${entry?.done ? ' is-done' : ''}">
+        <div class="timeline-label"><button class="timeline-step-label" type="button" data-action="${entry ? 'edit-plan-entry' : 'edit-plan'}" ${stepAttrs} title="${escape(label)}" aria-label="${escape(label)}">
           <span class="timeline-step-name">${escape(step.title)}</span>${dateLine}</button></div>
-        <div class="timeline-track">${slots}${column ? `<button class="timeline-step${step.done ? ' is-done' : ''}" type="button" data-action="edit-plan-entry" ${stepAttrs} title="${escape(label)}" aria-label="${escape(label)}" data-column="${column}">${step.done ? icon('check') : ''}</button>` : ''}</div>
+        <div class="timeline-track">${slots}${markers}</div>
       </div>`;
     }).join('');
 
@@ -474,7 +498,7 @@ function plansList(plans, entries, from, to) {
     const attrs = planAttrs(plan.id);
     const progress = planProgress(plan, entries);
     const expanded = openedPlan === plan.id;
-    const rows = expanded ? planEntriesFor(plan, entries, plan.kind === 'course' ? from : undefined, plan.kind === 'course' ? to : undefined) : [];
+    const rows = expanded ? planEntriesInWindow(plan, entries, from, to) : [];
     const related = expanded ? linkedHabits.filter((habit) => habit.planId === plan.id) : [];
     return `<li class="plan-card" ${attrs}><div class="plan-card-header">
       <button class="plan-copy" type="button" data-action="expand-plan" ${attrs} aria-expanded="${expanded}">
@@ -484,11 +508,18 @@ function plansList(plans, entries, from, to) {
     </div><div class="plan-progress-info"><span>${planProgressText(plan, progress)}</span>${button('expand-plan', expanded ? '收起' : '查看记录', '', 'button-quiet', attrs)}</div>
     ${progress.total ? `<progress class="plan-progress" aria-label="${escape(plan.title)}完成进度" max="${progress.total}" value="${progress.completed}"></progress>` : ''}
     ${expanded ? `<div class="plan-summary">${plan.notes ? `<p class="plan-notes">${escape(plan.notes)}</p>` : ''}
-      ${rows.length ? `<ul class="plan-entries">${rows.map((entry) => planEntryRow(plan, entry)).join('')}</ul>` : `<p class="plan-meta">${plan.kind === 'course' ? '这段时间没有课次，可以切换上方日期。' : '还没有步骤，可以在编辑计划时添加。'}</p>`}
+      ${rows.length ? `<ul class="plan-entries">${rows.map((entry) => planEntryRow(plan, entry)).join('')}</ul>` : `<p class="plan-meta">${plan.kind === 'course' || plan.steps.length ? '这段时间没有安排，可以切换上方日期。' : '还没有步骤，可以在编辑计划时添加。'}</p>`}
       ${related.length ? `<div class="habit-actions">${related.map((habit) => button('open-habits', `习惯 · ${escape(habit.title)}`, '', 'button-secondary', `data-habit="${escape(habit.id)}"`)).join('')}</div>` : ''}
       <div class="plan-detail-actions">${button('edit-plan', '编辑计划', '', 'button-secondary', attrs)}${plan.kind === 'project' ? button('toggle-plan', progress.done ? '重新打开' : '标记计划完成', 'check', 'button-primary', attrs) : ''}</div>
     </div>` : ''}</li>`;
   }).join('')}</ul>`;
+}
+
+function planEntriesInWindow(plan, entries, from, to) {
+  const window = planEntriesFor(plan, entries, from, to);
+  if (plan.kind === 'course') return window;
+  const once = planEntriesFor(plan, entries).filter((entry) => !entry.recurring);
+  return [...once, ...window.filter((entry) => entry.recurring)];
 }
 
 function plansView() {
@@ -514,10 +545,10 @@ function calendar(displayMonth, compact = false) {
   const marked = new Set(tasks.filter((task) => !task.repeatDaily && !task.done && !isSkipped(task) && task.date).map((task) => task.date));
   const repeating = tasks.filter((task) => task.repeatDaily && task.date);
   const settled = new Set(repeating.length ? active('taskEntries').filter((entry) => entry.done || isSkipped(entry)).map((entry) => entry.id) : []);
-  const plans = active('plans');
-  const courseIds = new Set(plans.filter((plan) => plan.kind === 'course').map((plan) => plan.id));
-  const recordedClasses = new Set(active('planEntries').filter((entry) => entry.kind === 'session'
-    && (entry.done || entry.notes) && courseIds.has(entry.planId)).map((entry) => entry.key));
+  const calendarStart = dateKey(new Date(year, monthNumber - 1, 1 - offset, 12));
+  const calendarEnd = planDate(calendarStart, 41);
+  const planEntries = active('planEntries');
+  const scheduledDates = new Set(active('plans').flatMap((plan) => planEntriesFor(plan, planEntries, calendarStart, calendarEnd).map(({ date }) => date)));
   const side = `data-compact="${compact}"`;
   const current = today();
   const dayCells = Array.from({ length: 42 }, (_, index) => {
@@ -525,7 +556,7 @@ function calendar(displayMonth, compact = false) {
     const key = dateKey(day);
     const chosen = key === (view === 'calendar' ? selected : current);
     const hasTasks = marked.has(key) || repeating.some((task) => taskRepeatsOn(task, key) && !settled.has(taskEntryId(task.id, key)));
-    const scheduled = recordedClasses.has(key) || plans.some((plan) => plan.kind === 'course' ? planActiveOn(plan, key) : plan.steps.some((step) => step.date === key));
+    const scheduled = scheduledDates.has(key);
     const classes = `calendar-cell${monthKey(day) !== displayMonth ? ' is-outside' : ''}${key === current ? ' is-today' : ''}${chosen ? ' is-selected' : ''}`;
     return `<button type="button" class="${classes}" data-action="select-day" data-date="${key}" aria-label="${fullDateFormat.format(day)}${hasTasks ? '，有待办' : ''}${scheduled ? '，有计划安排' : ''}" aria-pressed="${chosen}" ${key === current ? 'aria-current="date"' : ''}>${day.getDate()}${hasTasks || scheduled ? '<span class="calendar-dot" aria-hidden="true"></span>' : ''}</button>`;
   }).join('');
@@ -605,13 +636,14 @@ function plannedTasksView() {
   const end = planDate(start, timelineDays - 1);
   const plans = active('plans').sort((a, b) => a.startDate.localeCompare(b.startDate) || a.title.localeCompare(b.title));
   const records = active('planEntries');
-  const counts = { open: 0, done: 0, all: 0 };
+  const counts = { open: 0, done: 0, skipped: 0, all: 0 };
   const groups = plans.flatMap((plan) => {
     const course = plan.kind === 'course';
-    const entries = course ? planEntriesFor(plan, records, start, end) : planEntriesFor(plan, records);
+    const entries = planEntriesInWindow(plan, records, start, end);
     const visible = entries.filter((entry) => {
-      if (!course && plan.done && !entry.done) return false;
-      const state = entry.done ? 'done' : 'open';
+      const skipped = isSkipped(entry);
+      if (!course && plan.done && !entry.done && !skipped) return false;
+      const state = entry.done ? 'done' : skipped ? 'skipped' : 'open';
       counts[state]++;
       counts.all++;
       return planTaskFilter === 'all' || planTaskFilter === state;
@@ -623,9 +655,9 @@ function plannedTasksView() {
       </button>
     </div><ul class="plan-entries">${visible.map((entry) => planEntryRow(plan, entry)).join('')}</ul></li>`];
   });
-  const labels = { open: '待完成', done: '已完成', all: '全部' };
-  const range = plans.some((plan) => plan.kind === 'course')
-    ? `<p class="plan-meta">课次范围 · ${dayLabel(start)}至${dayLabel(end)}</p>` : '';
+  const labels = { open: '待完成', done: '已完成', skipped: '已跳过', all: '全部' };
+  const range = plans.some((plan) => plan.kind === 'course' || plan.steps.some((step) => step.repeat))
+    ? `<p class="plan-meta">重复安排 · ${dayLabel(start)}至${dayLabel(end)}</p>` : '';
   return `<section class="task-section">${taskFilters(labels, counts, planTaskFilter, 'plan-task-filter', '筛选计划待办')}${range}
     ${groups.length ? `<ul class="plan-list">${groups.join('')}</ul>` : empty(`暂无${planTaskFilter === 'all' ? '' : labels[planTaskFilter] + '的'}计划待办`, 'plans')}
   </section>`;
@@ -814,11 +846,65 @@ function customField({ label = '', value = '' } = {}) {
   </div>`;
 }
 const rejectPlan = (message) => { throw new Error(message); };
-function stepLine({ id = randomId(), title = '', date = '' } = {}) {
+function stepLine({ id = randomId(), title = '', date = '', repeat } = {}) {
+  const frequency = repeat?.frequency || 'none';
+  const dateLabel = repeat ? '首次日期' : '步骤日期（可选）';
+  const options = [['none', '不重复'], ['daily', '按天'], ['weekly', '按周'], ['monthly', '按月']];
   return `<div class="plan-step-line" data-key="${escape(id)}">
-    <input name="step-title" aria-label="步骤名称" placeholder="例如：完成初稿" maxlength="160" value="${escape(title)}">
-    ${dateControl({ name: 'step-date', label: '步骤日期（可选）', value: date })}
-    ${iconButton('remove-step', '移除步骤', 'close')}</div>`;
+    <div class="plan-step-title">
+      <input name="step-title" aria-label="步骤名称" placeholder="例如：完成初稿" maxlength="160" value="${escape(title)}">
+      ${iconButton('remove-step', '移除步骤', 'close')}
+    </div>
+    <div class="plan-step-settings">
+      <label class="form-field"><span data-step-date-label>${dateLabel}</span>${dateControl({ name: 'step-date', value: date })}</label>
+      ${formField('重复频率', `<select name="step-repeat">${options.map(([key, label]) => `<option value="${key}"${frequency === key ? ' selected' : ''}>${label}</option>`).join('')}</select>`)}
+    </div>
+    <div class="plan-step-settings" data-step-repeat-fields${repeat ? '' : ' hidden'}>
+      ${formField('重复间隔', `<span class="plan-step-interval"><span>每</span><input name="step-interval" type="number" min="1" max="99" step="1" inputmode="numeric" value="${repeat?.interval ?? 1}"${repeat ? '' : ' disabled'}><span data-step-unit>${stepRepeatUnits[frequency] || ''}</span></span>`)}
+      ${formField('结束重复（可选）', dateControl({ name: 'step-repeat-end', value: repeat?.endDate }))}
+    </div>
+  </div>`;
+}
+function updateStepFields(select) {
+  const line = select.closest('.plan-step-line');
+  const enabled = select.value !== 'none';
+  line.querySelector('[data-step-repeat-fields]').hidden = !enabled;
+  line.querySelector('[name=step-interval]').disabled = !enabled;
+  line.querySelector('[data-step-date-label]').textContent = enabled ? '首次日期' : '步骤日期（可选）';
+  line.querySelector('[data-step-unit]').textContent = stepRepeatUnits[select.value] || '';
+  const date = line.querySelector('[name=step-date]');
+  if (enabled && !date.value) {
+    const { elements } = select.form;
+    const start = elements['start-date'].value;
+    const end = elements['end-date'].value;
+    const current = today();
+    date.value = start <= current && current <= end ? current : start;
+  }
+}
+function readPlanStep(line) {
+  const value = (name) => line.querySelector(`[name=${name}]`).value;
+  const frequency = value('step-repeat');
+  const title = value('step-title').trim();
+  const date = value('step-date');
+  if (!title && !date && frequency === 'none') return [];
+  return [{ id: line.dataset.key, title, date, ...(frequency === 'none' ? {} : {
+    repeat: { frequency, interval: Number(value('step-interval')), endDate: value('step-repeat-end') },
+  }) }];
+}
+function convertedStepRecords(previous, plan) {
+  if (!previous) return [];
+  const previousSteps = new Map(previous.steps.map((step) => [step.id, step]));
+  return plan.steps.flatMap((step) => {
+    const old = previousSteps.get(step.id);
+    if (!step.repeat || !old || old.repeat) return [];
+    const saved = get('planEntries', planEntryId(plan.id, step.id));
+    if (!saved || saved.deleted || (!saved.done && !saved.notes)) return [];
+    const key = planStepEntryKey(step.id, old.date || step.date);
+    const id = planEntryId(plan.id, key);
+    const entry = get('planEntries', id);
+    const dated = entry ? [] : [validatePlanEntry({ ...saved, id, key }, rejectPlan)];
+    return [...dated, { id: saved.id, deleted: true }];
+  });
 }
 function setPlanKind(kind) {
   const course = kind === 'course';
@@ -827,6 +913,9 @@ function setPlanKind(kind) {
   $('#plan-end-date').required = !course;
   $('#plan-end-label').textContent = course ? '结束日期（可选）' : '结束日期';
   $('#editor-form [name=title]').placeholder = course ? '例如：口语课' : '例如：完成季度复盘';
+  $('#plan-steps').querySelectorAll('[name=step-interval]').forEach((input) => {
+    input.disabled = course || input.closest('[data-step-repeat-fields]').hidden;
+  });
   updateReminderFields($('#editor-form'), kind);
 }
 function editPlan(id, requestedKind = 'project') {
@@ -858,12 +947,11 @@ function editPlan(id, requestedKind = 'project') {
   $('#editor-dialog').showModal();
 }
 function planEditorSubmit(element, data) {
+  refreshLocal();
   const previous = editor.id ? get('plans', editor.id) : null;
   if (editor.id && (!previous || previous.deleted)) { showError(element, '该计划已删除。'); return; }
   const kind = previous?.kind || data.get('plan-kind');
-  const steps = kind === 'project' ? Array.from(element.querySelectorAll('.plan-step-line'), (line) => ({
-    id: line.dataset.key, title: line.querySelector('[name=step-title]').value.trim(), date: line.querySelector('[name=step-date]').value,
-  })).filter((step) => step.title || step.date) : [];
+  const steps = kind === 'project' ? [...element.querySelectorAll('.plan-step-line')].flatMap(readPlanStep) : [];
   const startDate = data.get('start-date');
   const endDate = data.get('end-date');
   try {
@@ -878,7 +966,7 @@ function planEditorSubmit(element, data) {
     if (view === 'plans' && (plan.startDate > planDate(planStart, timelineDays - 1) || (plan.endDate && plan.endDate < planStart))) {
       planStart = weekStart(plan.startDate);
     }
-    writeRecords('plans', [plan]);
+    writeRecordGroups({ plans: [plan], planEntries: convertedStepRecords(previous, plan) });
     toast(previous ? '计划已更新' : (kind === 'course' ? '重复课程已添加' : '长期任务已添加'));
     $('#editor-dialog').close();
   } catch (error) { showError(element, error.message); }
@@ -886,10 +974,14 @@ function planEditorSubmit(element, data) {
 function editPlanEntry(plan, entry) {
   editor = { type: 'planEntries', id: entry.id, planId: plan.id, key: entry.key, entry };
   const course = entry.kind === 'session';
+  const fixedDate = course || entry.recurring;
+  const skipped = isSkipped(entry);
   $('#editor-form').innerHTML = `${dialogHeading(entry.kind === 'session' ? '课程记录' : '步骤记录', 'close-editor')}
-    <div class="plan-edit-heading"><strong>${escape(entry.title)}</strong>${course ? `<p class="form-help">${fullDateFormat.format(fromKey(entry.date))}</p>` : ''}</div>
-    ${course ? '' : formField('步骤日期（可选）', dateControl({ name: 'step-date', value: entry.date, min: plan.startDate, max: plan.endDate }))}
-    <label class="plan-entry-checkbox"><input type="checkbox" name="done" ${entry.done ? 'checked' : ''}>${course ? '这节课已上完' : '这一步已完成'}</label>
+    <div class="plan-edit-heading"><strong>${escape(entry.title)}</strong>${fixedDate ? `<p class="form-help">${fullDateFormat.format(fromKey(entry.date))}</p>` : ''}</div>
+    ${fixedDate ? '' : formField('步骤日期（可选）', dateControl({ name: 'step-date', value: entry.date, min: plan.startDate, max: plan.endDate }))}
+    ${entry.recurring ? `${formField('本次状态', `<select name="step-status"><option value="open">待完成</option><option value="done"${entry.done ? ' selected' : ''}>已完成</option><option value="skipped"${skipped ? ' selected' : ''}>跳过本次</option></select>`)}
+      <label class="form-field" data-step-skip${skipped ? '' : ' hidden'}><span>跳过原因（可选）</span><input name="step-skip-reason" maxlength="${SKIP_REASON_LIMIT}" value="${escape(entry.skip?.reason || '')}"></label>`
+      : `<label class="plan-entry-checkbox"><input type="checkbox" name="done" ${entry.done ? 'checked' : ''}>${course ? '这节课已上完' : '这一步已完成'}</label>`}
     ${formField(course ? '上课笔记' : '完成记录', `<textarea name="notes" rows="5" maxlength="5000" placeholder="记录进展或下一步">\n${escape(entry.notes)}</textarea>`)}
     <p class="form-error" role="alert" hidden></p><div class="dialog-actions">${button('close-editor', '取消', '')}<button class="button button-primary" type="submit">保存记录</button></div>`;
   $('#editor-dialog').showModal();
@@ -899,17 +991,22 @@ function changePlanEntry(plan, entry, changes) {
   const latestPlan = get('plans', plan.id);
   const latestEntry = latestPlan && planEntryLookup(latestPlan, entry.key);
   if (!latestEntry || latestPlan.deleted) rejectPlan('该安排已被移除。');
-  const updatedPlan = latestEntry.kind === 'step' && changes.date !== undefined && changes.date !== latestEntry.date ? validatePlan({
+  const updatedPlan = latestEntry.kind === 'step' && !latestEntry.recurring && changes.date !== undefined && changes.date !== latestEntry.date ? validatePlan({
     ...latestPlan, steps: latestPlan.steps.map((step) => step.id === entry.key ? { ...step, date: changes.date } : step),
   }, rejectPlan) : null;
   const done = changes.done ?? latestEntry.done;
   const notes = changes.notes ?? latestEntry.notes;
-  const updatedEntry = done !== latestEntry.done || notes !== latestEntry.notes ? validatePlanEntry({
+  const skip = done ? null : (changes.skip !== undefined ? changes.skip : latestEntry.skip);
+  const skipChanged = skip?.reason !== latestEntry.skip?.reason;
+  const updatedEntry = done !== latestEntry.done || notes !== latestEntry.notes || skipChanged ? validatePlanEntry({
     id: planEntryId(plan.id, entry.key), planId: plan.id, kind: entry.kind, key: entry.key,
     done, notes, updatedAt: Date.now(), deleted: false,
+    ...(latestEntry.recurring ? { skip } : {}),
   }, rejectPlan) : null;
-  if (updatedPlan) writeRecords('plans', [updatedPlan]);
-  if (updatedEntry) writeRecords('planEntries', [updatedEntry]);
+  if (updatedPlan || updatedEntry) writeRecordGroups({
+    ...(updatedPlan ? { plans: [updatedPlan] } : {}),
+    ...(updatedEntry ? { planEntries: [updatedEntry] } : {}),
+  });
 }
 function planEntrySubmit(element, data) {
   const plan = get('plans', editor.planId);
@@ -917,12 +1014,20 @@ function planEntrySubmit(element, data) {
   if (!entry || plan.deleted) { showError(element, '该安排已被移除。'); return; }
   const date = data.get('step-date');
   const notes = data.get('notes');
-  const done = data.has('done');
+  const status = data.get('step-status');
+  const done = status === null ? data.has('done') : status === 'done';
   try {
     const changes = {};
-    if (entry.kind === 'step' && date !== editor.entry.date) changes.date = date;
+    if (entry.kind === 'step' && !entry.recurring && date !== editor.entry.date) changes.date = date;
     if (notes !== editor.entry.notes) changes.notes = notes;
     if (done !== editor.entry.done) changes.done = done;
+    if (entry.recurring) {
+      const skip = status === 'skipped' ? validateSkip({ reason: data.get('step-skip-reason') || '' }, rejectPlan) : null;
+      if (skip?.reason !== editor.entry.skip?.reason) {
+        changes.skip = skip;
+        changes.done = done;
+      }
+    }
     changePlanEntry(plan, entry, changes);
     toast('记录已保存');
     $('#editor-dialog').close();
@@ -1703,6 +1808,8 @@ if (viewport) {
 $('#editor-form').addEventListener('submit', editorSubmit);
 $('#editor-form').addEventListener('change', (event) => {
   if (event.target.name === 'plan-kind') setPlanKind(event.target.value);
+  if (event.target.name === 'step-repeat') updateStepFields(event.target);
+  if (event.target.name === 'step-status') event.currentTarget.querySelector('[data-step-skip]').hidden = event.target.value !== 'skipped';
   if (event.target.name === 'reminder-enabled') updateReminderFields(event.currentTarget);
   if (event.target.name === 'repeat-daily') updateTaskRepeatFields(event.currentTarget);
   if (editor?.type === 'habits' && ['habit-kind', 'habit-mode', 'frequency', 'start-date'].includes(event.target.name)) changeHabitFields(event.currentTarget);

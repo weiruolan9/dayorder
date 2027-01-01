@@ -1,4 +1,6 @@
-import { validateItemReminder } from './reminders.mjs?v=850f0f5db223';
+import { planEntryId, planStepEntryDate } from './plans.js?v=ce22b5b93807';
+import { validateItemReminder } from './reminders.mjs?v=3299c58a074a';
+import { validateSkip } from './skips.mjs?v=39709a0a41ca';
 
 export const recordKinds = {
   task: 'tasks',
@@ -42,6 +44,20 @@ function validateVersion(record, invalid) {
   }
 }
 
+function validateStepRepeat(repeat, date, planEnd, invalid) {
+  if (repeat === undefined || repeat === null) return undefined;
+  if (!isObject(repeat)) invalid('步骤重复规则有误。');
+  const { frequency, interval, endDate = '' } = repeat;
+  if (!['daily', 'weekly', 'monthly'].includes(frequency) || !Number.isInteger(interval) || interval < 1 || interval > 99) {
+    invalid('请选择重复单位，并填写 1–99 的间隔。');
+  }
+  if (!date) invalid('请填写重复步骤的首次日期。');
+  if (endDate !== '' && (!calendarDate(endDate) || endDate < date || endDate > planEnd)) {
+    invalid('重复结束日期须在首次日期与计划结束日期之间。');
+  }
+  return { frequency, interval, endDate };
+}
+
 export function validatePlan(record, invalid) {
   validateVersion(record, invalid);
   const {
@@ -72,7 +88,8 @@ export function validatePlan(record, invalid) {
     if (!stepTitle) invalid('请填写步骤名称。');
     const date = step.date ?? '';
     if (date !== '' && (!calendarDate(date) || date < startDate || date > endDate)) invalid('步骤日期须在计划周期内。');
-    return { id: step.id, title: stepTitle, date };
+    const repeat = validateStepRepeat(step.repeat, date, endDate, invalid);
+    return { id: step.id, title: stepTitle, date, ...(repeat ? { repeat } : {}) };
   });
 
   return {
@@ -85,9 +102,15 @@ export function validatePlan(record, invalid) {
 export function validatePlanEntry(record, invalid) {
   validateVersion(record, invalid);
   const { id, planId, kind, key, done = false, notes = '', updatedAt, deleted } = record;
-  const validKey = kind === 'step' ? recordId(key) : kind === 'session' && calendarDate(key);
-  if (!recordId(planId) || !validKey || id !== `${planId}--${key}` || typeof done !== 'boolean') invalid('完成记录格式有误。');
-  return { id, planId, kind, key, done, notes: text(notes, 5000, invalid), updatedAt, deleted };
+  const occurrenceDate = kind === 'step' ? planStepEntryDate(key) : '';
+  const validKey = kind === 'step' ? recordId(occurrenceDate ? key.slice(0, -11) : key) : kind === 'session' && calendarDate(key);
+  if (!recordId(planId) || !validKey || id !== planEntryId(planId, key) || typeof done !== 'boolean') invalid('完成记录格式有误。');
+  const skip = validateSkip(record.skip, invalid);
+  if (skip && !occurrenceDate) invalid('只有重复步骤可逐次跳过。');
+  return {
+    id, planId, kind, key, done, notes: text(notes, 5000, invalid), updatedAt, deleted,
+    ...(skip === undefined ? {} : { skip: done ? null : skip }),
+  };
 }
 
 export function validateNote(record, invalid) {

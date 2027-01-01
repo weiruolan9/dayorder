@@ -28,13 +28,13 @@ function cardTitle(title, icon) {
   return `<h2 class="dashboard-card-title"><span aria-hidden="true"><svg><use href="#icon-${icon}"/></svg></span>${title}</h2>`;
 }
 
-function completionCard(title, icon, metric, description, breakdown = '') {
-  const { completed, total, skipped } = metric;
+function completionCard(title, icon, metric, description, breakdown = '', emptyText = metric.skipped ? '区间内无应完成项' : '区间内暂无安排') {
+  const { completed, total } = metric;
   return `<article class="dashboard-card" data-metric="${icon}">
     ${cardTitle(title, icon)}
     <div class="dashboard-result">
       <strong class="dashboard-value"${total ? '' : ' aria-label="暂无统计数据"'}>${total ? rate(metric) : '—'}</strong>
-      <span class="dashboard-count">${total ? `已完成 ${counts(metric)}` : skipped ? '区间内无应完成项' : '区间内暂无安排'}</span>
+      <span class="dashboard-count">${total ? `已完成 ${counts(metric)}` : emptyText}</span>
     </div>
     ${total ? `<progress class="dashboard-progress" aria-hidden="true" value="${completed}" max="${total}"></progress>` : ''}
     ${breakdown}
@@ -55,6 +55,10 @@ export function renderDashboard({ range, period, today, metrics, error = '', dra
     .filter(([, metric]) => metric.total)
     .map(([label, metric]) => `<span>${label} ${counts(metric)}</span>`).join('');
   const planBreakdown = planParts ? `<p class="dashboard-breakdown">${planParts}</p>` : '';
+  const steps = plans.recurringSteps;
+  const stepCounts = steps?.total ? `<span>重复步骤已完成 ${counts(steps)} 次</span>` : '';
+  const stepSkips = steps?.skipped ? `<span>${stepCounts ? '' : '重复步骤'}已跳过 ${numberFormat.format(steps.skipped)} 次</span>` : '';
+  const stepBreakdown = stepCounts || stepSkips ? `<p class="dashboard-breakdown">${stepCounts}${stepSkips}</p>` : '';
 
   return `<div class="dashboard">
     <section class="dashboard-range" aria-labelledby="dashboard-range-heading">
@@ -79,7 +83,7 @@ export function renderDashboard({ range, period, today, metrics, error = '', dra
     <section class="dashboard-metrics" aria-label="完成率与速记数量">
       ${completionCard('习惯完成率', 'habits', habits, '按应打卡次数计算，最小版也算完成。减少型以记录用量为完成。', skippedCount(habits, '次') + cooldowns)}
       ${completionCard('待办完成率', 'tasks', tasks, '按安排日期计算，重复待办每天算一项。', skippedCount(tasks, '项'))}
-      ${completionCard('计划完成率', 'plans', plans, '长期计划按结束日计算，课程按每次上课日期计算。', planBreakdown)}
+      ${completionCard('计划完成率', 'plans', plans, '长期计划按结束日计算，课程按每次上课日期计算。', planBreakdown + stepBreakdown, '区间内无到期计划或课次')}
       <article class="dashboard-card" data-metric="notes">
         ${cardTitle('速记数量', 'notes')}
         <div class="dashboard-result"><strong class="dashboard-value">${numberFormat.format(notes.count)}</strong><span class="dashboard-count">条</span></div>

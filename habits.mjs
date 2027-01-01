@@ -1,4 +1,4 @@
-import { isPlanDay, planDate, planWeekday } from './plans.js?v=ed249683eb05';
+import { isPlanDay, planDate, planWeekday } from './plans.js?v=ce22b5b93807';
 import { isSkipped, validateSkip } from './skips.mjs?v=39709a0a41ca';
 
 export const habitWeekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
