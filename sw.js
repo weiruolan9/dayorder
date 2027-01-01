@@ -1,11 +1,14 @@
 const BASE_URL = new URL(self.registration.scope);
 const CACHE_PREFIX = `dayorder-shell:${encodeURIComponent(BASE_URL.pathname)}:`;
-const CACHE_NAME = `${CACHE_PREFIX}4`;
+const CACHE_NAME = `${CACHE_PREFIX}5`;
 const SHELL_PATHS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './plans.css',
+  './plans.js',
+  './plan-records.mjs',
   './manifest.webmanifest',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
@@ -49,9 +52,11 @@ async function fetchPage(request, isNavigation) {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request);
     if (cached) return cached;
-    if (!isNavigation && new URL(request.url).pathname === new URL('./app.js', BASE_URL).pathname) {
-      const script = await cache.match(new URL('./app.js', BASE_URL));
-      if (script) return script;
+    const url = new URL(request.url);
+    if (!isNavigation && url.search && STATIC_PATHS.has(url.pathname)) {
+      url.search = '';
+      const staticAsset = await cache.match(url);
+      if (staticAsset) return staticAsset;
     }
     if (isNavigation) return (await cache.match(BASE_URL.href)) || Response.error();
     return Response.error();

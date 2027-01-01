@@ -1,0 +1,85 @@
+export const recordKinds = {
+  task: 'tasks',
+  reminder: 'reminders',
+  plan: 'plans',
+  plan_entry: 'planEntries',
+};
+
+function recordId(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value) && !value.includes('--');
+}
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function calendarDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const day = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
+}
+
+function text(value, limit, invalid) {
+  if (typeof value !== 'string' || value.length > limit) invalid('文字长度或格式有误。');
+  return value;
+}
+
+function validateVersion(record, invalid) {
+  if (!isObject(record) || !Number.isSafeInteger(record.updatedAt) || record.updatedAt < 1 || typeof record.deleted !== 'boolean') {
+    invalid('记录标识或更新时间有误。');
+  }
+}
+
+export function validatePlan(record, invalid) {
+  validateVersion(record, invalid);
+  const {
+    id, updatedAt, deleted, kind, startDate, endDate = '', notes = '',
+    steps = [], weekdays = [], repeatEvery = 1, done = false,
+  } = record;
+  if (!recordId(id)) invalid('计划标识有误。');
+  if (!['project', 'course'].includes(kind) || typeof done !== 'boolean') invalid('计划类型或状态有误。');
+  if (!calendarDate(startDate) || (endDate === '' ? kind === 'project' : !calendarDate(endDate) || endDate < startDate)) {
+    invalid('计划日期有误。');
+  }
+  const title = text(record.title ?? '', 160, invalid).trim();
+  if (!deleted && !title) invalid('请填写计划名称。');
+  if (!Array.isArray(steps) || steps.length > 20 || (kind === 'course' && steps.length)) invalid('计划步骤数量有误。');
+  if (!Array.isArray(weekdays) || weekdays.length > 7
+    || weekdays.some((day) => !Number.isInteger(day) || day < 1 || day > 7)
+    || new Set(weekdays).size !== weekdays.length
+    || (kind === 'course' ? weekdays.length === 0 : weekdays.length !== 0)
+    || ![1, 2].includes(repeatEvery)) invalid('课程重复安排有误。');
+
+  const ids = new Set();
+  const cleanSteps = steps.map((step) => {
+    if (!isObject(step) || !recordId(step.id) || ids.has(step.id)) invalid('计划步骤标识有误。');
+    ids.add(step.id);
+    const stepTitle = text(step.title, 160, invalid).trim();
+    if (!stepTitle) invalid('请填写步骤名称。');
+    const date = step.date ?? '';
+    if (date !== '' && (!calendarDate(date) || date < startDate || date > endDate)) invalid('步骤日期须在计划周期内。');
+    return { id: step.id, title: stepTitle, date };
+  });
+
+  return {
+    id, kind, title, notes: text(notes, 5000, invalid), startDate, endDate, steps: cleanSteps,
+    weekdays: [...weekdays].sort((a, b) => a - b), repeatEvery, done, updatedAt, deleted,
+  };
+}
+
+export function validatePlanEntry(record, invalid) {
+  validateVersion(record, invalid);
+  const { id, planId, kind, key, done = false, notes = '', updatedAt, deleted } = record;
+  const validKey = kind === 'step' ? recordId(key) : kind === 'session' && calendarDate(key);
+  if (!recordId(planId) || !validKey || id !== `${planId}--${key}` || typeof done !== 'boolean') invalid('完成记录格式有误。');
+  return { id, planId, kind, key, done, notes: text(notes, 5000, invalid), updatedAt, deleted };
+}
+
+export function syncGroups(data, invalid) {
+  if (!isObject(data) || !Array.isArray(data.tasks) || !Array.isArray(data.reminders)
+    || (data.plans !== undefined && !Array.isArray(data.plans))
+    || (data.planEntries !== undefined && !Array.isArray(data.planEntries))) invalid('同步的数据格式有误。');
+  const groups = Object.entries(recordKinds).map(([kind, collection]) => [kind, data[collection] ?? []]);
+  if (groups.reduce((count, [, records]) => count + records.length, 0) > 1200) invalid('单次同步的记录过多。');
+  return groups;
+}

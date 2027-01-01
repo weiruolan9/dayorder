@@ -14,6 +14,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icons/icon-512.png">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./plans.css?v=e30ac2494386">
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
@@ -30,6 +31,7 @@
     <symbol id="icon-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18.5" cy="12" r="1"/></symbol>
     <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="icon-inbox" viewBox="0 0 24 24"><path d="M4 6.7h16l2 7.2v4.2a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 18.1v-4.2l2-7.2Z"/><path d="M2 13.9h6l1.5 2h5l1.5-2h6"/></symbol>
+    <symbol id="icon-plans" viewBox="0 0 24 24"><path d="M4 4v16h16M7 7h7m-4 4.5h9m-6 4.5h5"/></symbol>
   </svg>
 
   <div class="app-shell">
@@ -42,6 +44,7 @@
         <button class="nav-item is-active" type="button" data-view="today" aria-current="page"><svg aria-hidden="true"><use href="#icon-today"/></svg><span>今天</span></button>
         <button class="nav-item" type="button" data-view="calendar"><svg aria-hidden="true"><use href="#icon-calendar"/></svg><span>日历</span></button>
         <button class="nav-item" type="button" data-view="tasks"><svg aria-hidden="true"><use href="#icon-tasks"/></svg><span>待办</span></button>
+        <button class="nav-item" type="button" data-view="plans"><svg aria-hidden="true"><use href="#icon-plans"/></svg><span>计划</span></button>
         <button class="nav-item" type="button" data-view="reminders"><svg aria-hidden="true"><use href="#icon-reminders"/></svg><span>提醒</span></button>
       </nav>
     </aside>
@@ -81,6 +84,7 @@
       <button class="nav-item is-active" type="button" data-view="today" aria-current="page"><svg aria-hidden="true"><use href="#icon-today"/></svg><span>今天</span></button>
       <button class="nav-item" type="button" data-view="calendar"><svg aria-hidden="true"><use href="#icon-calendar"/></svg><span>日历</span></button>
       <button class="nav-item" type="button" data-view="tasks"><svg aria-hidden="true"><use href="#icon-tasks"/></svg><span>待办</span></button>
+      <button class="nav-item" type="button" data-view="plans"><svg aria-hidden="true"><use href="#icon-plans"/></svg><span>计划</span></button>
       <button class="nav-item" type="button" data-view="reminders"><svg aria-hidden="true"><use href="#icon-reminders"/></svg><span>提醒</span></button>
     </nav>
   </div>
@@ -89,6 +93,6 @@
   <dialog id="sync-dialog" aria-label="多端同步"><form id="sync-form"></form></dialog>
   <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
   <noscript><p class="noscript">请在浏览器设置中启用 JavaScript 后重新打开日序。</p></noscript>
-  <script type="module" src="./app.js?v=540e37c0afa6"></script>
+  <script type="module" src="./app.js?v=4638ca9814ba"></script>
 </body>
 </html>

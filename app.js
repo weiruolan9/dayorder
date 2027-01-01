@@ -1,17 +1,21 @@
+import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=92741713b582';
+import { validatePlan, validatePlanEntry } from './plan-records.mjs?v=c131574bb11f';
+
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
 const escape = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
-const titles = { today: '今天', calendar: '日历', tasks: '待办', reminders: '提醒' };
+const titles = { today: '今天', calendar: '日历', tasks: '待办', plans: '计划', reminders: '提醒' };
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-const collections = ['tasks', 'reminders'];
+const collections = ['tasks', 'reminders', 'plans', 'planEntries'];
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
 const cloudApi = document.documentElement.dataset.apiOrigin || '';
 const deviceOnly = document.documentElement.dataset.edition === 'local';
 const sitePath = new URL('./', location.href).pathname;
 const storagePrefix = `dayorder-v1${deviceOnly || cloudApi ? `-local:${sitePath}` : ''}`;
-const initialStore = () => ({ tasks: [], reminders: [], pending: { tasks: [], reminders: [] } });
+const emptyCollections = () => Object.fromEntries(collections.map((type) => [type, []]));
+const initialStore = () => ({ ...emptyCollections(), pending: emptyCollections() });
 const homeScreen = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -28,8 +32,10 @@ function writeStorage(key, value) {
   } catch { storageFailed = true; return false; }
 }
 function storedRecords(key) {
-  try { return JSON.parse(readStorage(key)) || initialStore(); }
-  catch { return initialStore(); }
+  try {
+    const saved = JSON.parse(readStorage(key));
+    return { ...initialStore(), ...saved, pending: { ...emptyCollections(), ...saved?.pending } };
+  } catch { return initialStore(); }
 }
 
 let mode = !deviceOnly && readStorage('mode') === 'account' ? 'account' : 'device';
@@ -60,6 +66,11 @@ let month = monthKey(new Date());
 let miniMonth = month;
 let view = getView();
 let lastDay = today();
+const timelineDays = 21;
+const weekStart = (day) => planDate(day, 1 - planWeekday(day));
+let planStart = weekStart(today());
+let planLayout = readStorage('plan-layout') === 'list' ? 'list' : 'timeline';
+let openedPlan = '';
 
 function getView() {
   const route = location.hash.slice(1);
@@ -92,7 +103,7 @@ function refreshLocal() {
   }
 }
 function saveLocal() { return writeStorage(mode, JSON.stringify(store)); }
-function pendingCount() { return store.pending.tasks.length + store.pending.reminders.length; }
+function pendingCount() { return collections.reduce((total, type) => total + store.pending[type].length, 0); }
 function randomId() {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -159,12 +170,13 @@ async function sync() {
       connectionLost = false;
       refreshLocal();
       for (const type of collections) {
+        if (!Array.isArray(remote[type])) continue;
         const acknowledged = new Map(outgoing[type].map((record) => [record.id, record.updatedAt]));
         store.pending[type] = store.pending[type].filter((record) => record.updatedAt !== acknowledged.get(record.id));
         store[type] = mergeRecords(remote[type], store.pending[type]);
       }
       saveLocal();
-      if (pendingCount()) scheduleSync(120);
+      if (collections.some((type) => Array.isArray(remote[type]) && store.pending[type].length)) scheduleSync(120);
       return true;
     } catch (error) {
       if (error.status === 401) authenticated = false;
@@ -264,19 +276,151 @@ function taskRows(tasks) {
   }).join('')}</ul>`;
 }
 
+const planKinds = { project: '长期任务', course: '重复课程' };
+const dayLabel = (day) => dateFormat.format(fromKey(day));
+const shortDay = (day) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
+function sameDayPlans(day) {
+  const entries = active('planEntries');
+  return active('plans').flatMap((plan) => {
+    if (plan.kind === 'project' && !planActiveOn(plan, day)) return [];
+    const scheduled = planEntriesFor(plan, entries, day, day).filter((entry) => entry.date === day);
+    if (!scheduled.length && (plan.kind === 'course' || plan.done)) return [];
+    return [{ plan, scheduled }];
+  });
+}
+function planAttrs(planId, key) {
+  return `data-plan="${escape(planId)}"${key ? ` data-key="${escape(key)}"` : ''}`;
+}
+function planBadge(plan) { return `<span class="plan-kind" data-kind="${plan.kind}">${planKinds[plan.kind]}</span>`; }
+function planEntryLookup(plan, key) {
+  const date = plan.kind === 'course' ? key : undefined;
+  return planEntriesFor(plan, active('planEntries'), date, date).find((entry) => entry.key === key);
+}
+function planEntryRow(plan, entry, withPlan = false) {
+  const title = withPlan && entry.kind === 'step' ? `${plan.title} · ${entry.title}` : entry.title;
+  const attrs = planAttrs(plan.id, entry.key);
+  return `<li class="plan-entry${entry.done ? ' is-done' : ''}">
+    <button type="button" class="task-check" role="checkbox" aria-checked="${entry.done}" aria-label="${escape(title)}" data-action="toggle-plan-entry" ${attrs}>${icon('check')}</button>
+    <button type="button" class="plan-entry-copy" data-action="edit-plan-entry" ${attrs}>
+      <span class="plan-name">${escape(title)}</span><span class="plan-entry-date">${entry.date ? dayLabel(entry.date) : '未安排日期'}${entry.notes ? ` · ${escape(entry.notes)}` : ''}</span>
+    </button>${iconButton('edit-plan-entry', '编辑完成记录', 'more', attrs)}</li>`;
+}
+function dayPlansSection(day, heading) {
+  const plans = sameDayPlans(day);
+  if (!plans.length) return '';
+  return `<section class="task-section day-plans">${section(heading)}<ul class="plan-entries">${plans.flatMap(({ plan, scheduled }) => {
+    if (scheduled.length) return scheduled.map((entry) => planEntryRow(plan, entry, true));
+    return [`<li class="plan-entry"><span class="plan-day-icon">${icon('plans')}</span>
+      <button type="button" class="plan-entry-copy" data-action="show-plan" ${planAttrs(plan.id)}>
+        <span class="plan-name">${escape(plan.title)}</span><span class="plan-entry-date">进行中 · ${dayLabel(plan.endDate)}结束</span>
+      </button></li>`];
+  }).join('')}</ul></section>`;
+}
+
+function planPeriodText(plan) {
+  const format = (day) => (day.slice(0, 4) === today().slice(0, 4) ? dayLabel(day) : `${day.slice(0, 4)}年${dayLabel(day)}`);
+  return `${format(plan.startDate)} ${plan.endDate ? `— ${format(plan.endDate)}` : '起'}`;
+}
+function planProgressText(plan, progress) {
+  if (plan.kind === 'course') return progress.total === null ? `已上 ${progress.completed} 节` : `已上 ${progress.completed} / ${progress.total} 节`;
+  if (progress.total) return `${progress.done ? '已完成 · ' : ''}${progress.completed} / ${progress.total} 步`;
+  return progress.done ? '已完成' : (plan.endDate < today() ? '已过结束日期' : plan.startDate > today() ? '未开始' : '进行中');
+}
+function timelineView(plans, entries, dates) {
+  const first = dates[0];
+  const last = dates.at(-1);
+  const columns = new Map(dates.map((day, index) => [day, index + 1]));
+  const dateClass = (day) => `${day === today() ? ' is-today' : ''}${planWeekday(day) > 5 ? ' is-weekend' : ''}${day.endsWith('-01') ? ' is-month-start' : ''}`;
+  const headers = dates.map((day, index) => `<button type="button" class="timeline-day${dateClass(day)}" data-action="select-day" data-date="${day}" aria-label="查看${dayLabel(day)}">${weekdays[planWeekday(day) - 1]}<time datetime="${day}">${index === 0 || day.endsWith('-01') ? shortDay(day) : Number(day.slice(8))}</time></button>`).join('');
+  const slots = dates.map((day) => `<span class="timeline-slot${dateClass(day)}" data-column="${columns.get(day)}" aria-hidden="true"></span>`).join('');
+  const rows = plans.map((plan) => {
+    if (plan.kind === 'project' && (plan.startDate > last || plan.endDate < first)) return '';
+    const attrs = planAttrs(plan.id);
+    const progress = planProgress(plan, entries);
+    const items = planEntriesFor(plan, entries, first, last).filter((entry) => entry.date);
+    if (plan.kind === 'course' && !items.length) return '';
+    let marks = '';
+    if (plan.kind === 'project') {
+      const start = columns.get(plan.startDate < first ? first : plan.startDate);
+      const end = columns.get(plan.endDate > last ? last : plan.endDate) + 1;
+      const label = planProgressText(plan, progress);
+      marks = `<button type="button" class="timeline-bar project-bar${progress.done ? ' is-done' : ''}" data-action="show-plan" ${attrs} aria-label="${escape(plan.title)}，${label}" data-column="${start}" data-end-column="${end}">${end - start > 2 ? `<span>${label}</span>` : ''}</button>`;
+    }
+    const byDate = items.reduce((groups, entry) => {
+      if (!groups.has(entry.date)) groups.set(entry.date, []);
+      groups.get(entry.date).push(entry);
+      return groups;
+    }, new Map());
+    marks += Array.from(byDate, ([date, itemsOnDay]) => {
+      const course = plan.kind === 'course';
+      const entry = itemsOnDay[0];
+      const done = itemsOnDay.every((item) => item.done);
+      const action = itemsOnDay.length > 1 ? 'show-plan' : 'edit-plan-entry';
+      const title = itemsOnDay.length > 1 ? `${dayLabel(date)} · ${itemsOnDay.length} 个步骤` : `${entry.title} · ${dayLabel(date)}${done ? ' · 已完成' : ''}`;
+      return `<button class="${course ? 'timeline-session' : 'timeline-step'}${done ? ' is-done' : ''}" type="button" data-action="${action}" ${planAttrs(plan.id, entry.key)} title="${escape(title)}" aria-label="${escape(title)}" data-column="${columns.get(date)}">${done ? icon('check') : itemsOnDay.length > 1 ? `<span>${itemsOnDay.length}</span>` : ''}</button>`;
+    }).join('');
+    return `<div class="timeline-row"><div class="timeline-label"><button type="button" class="timeline-plan-button" data-action="show-plan" ${attrs}>
+      <strong>${escape(plan.title)}</strong>${planBadge(plan)}</button></div><div class="timeline-track">${slots}${marks}</div></div>`;
+  }).join('');
+  return `<section class="timeline-panel" aria-label="计划时间轴">
+    <div class="timeline-scroll" tabindex="0" aria-label="横向滑动查看日期"><div class="timeline-head"><span class="timeline-header-label">计划 / 日期</span><div class="timeline-dates">${headers}</div></div>${rows}</div>
+    ${rows ? '' : '<p class="timeline-empty">这段时间没有计划。</p>'}
+    <div class="timeline-legend"><span class="timeline-legend-item"><i class="timeline-legend-swatch"></i>长期任务</span><span class="timeline-legend-item"><i class="timeline-legend-swatch course"></i>课程</span><span class="timeline-legend-item">左右滑动查看日期</span></div>
+  </section>`;
+}
+
+function plansList(plans, entries, from, to) {
+  return `<ul class="plan-list">${plans.map((plan) => {
+    const attrs = planAttrs(plan.id);
+    const progress = planProgress(plan, entries);
+    const expanded = openedPlan === plan.id;
+    const rows = expanded ? planEntriesFor(plan, entries, plan.kind === 'course' ? from : undefined, plan.kind === 'course' ? to : undefined) : [];
+    return `<li class="plan-card" ${attrs}><div class="plan-card-header">
+      <button class="plan-copy" type="button" data-action="expand-plan" ${attrs} aria-expanded="${expanded}">
+        <span class="plan-card-title"><strong class="plan-name">${escape(plan.title)}</strong>${planBadge(plan)}</span>
+        <span class="plan-meta">${planPeriodText(plan)}${plan.kind === 'course' ? ` · ${plan.repeatEvery === 2 ? '每两周' : '每周'}${plan.weekdays.map((day) => weekdays[day - 1]).join('、')}` : ''}</span>
+      </button>${iconButton('edit-plan', '编辑计划', 'more', attrs)}
+    </div><div class="plan-progress-info"><span>${planProgressText(plan, progress)}</span>${button('expand-plan', expanded ? '收起' : '查看记录', '', 'button-quiet', attrs)}</div>
+    ${progress.total ? `<progress class="plan-progress" aria-label="${escape(plan.title)}完成进度" max="${progress.total}" value="${progress.completed}"></progress>` : ''}
+    ${expanded ? `<div class="plan-summary">${plan.notes ? `<p class="plan-notes">${escape(plan.notes)}</p>` : ''}
+      ${rows.length ? `<ul class="plan-entries">${rows.map((entry) => planEntryRow(plan, entry)).join('')}</ul>` : `<p class="plan-meta">${plan.kind === 'course' ? '这段时间没有课次，可以切换上方日期。' : '还没有步骤，可以在编辑计划时添加。'}</p>`}
+      <div class="plan-detail-actions">${button('edit-plan', '编辑计划', '', 'button-secondary', attrs)}${plan.kind === 'project' ? button('toggle-plan', progress.done ? '重新打开' : '标记计划完成', 'check', 'button-primary', attrs) : ''}</div>
+    </div>` : ''}</li>`;
+  }).join('')}</ul>`;
+}
+
+function plansView() {
+  const plans = active('plans').sort((a, b) => Number(a.done) - Number(b.done) || a.startDate.localeCompare(b.startDate) || a.title.localeCompare(b.title));
+  const entries = active('planEntries');
+  const dates = Array.from({ length: timelineDays }, (_, index) => planDate(planStart, index));
+  const end = dates.at(-1);
+  return `<div class="plans-toolbar"><div class="plans-views" aria-label="查看方式">
+    ${[['timeline', '时间轴'], ['list', '列表']].map(([key, label]) => `<button type="button" class="filter-chip" data-action="plan-layout" data-layout="${key}" aria-pressed="${planLayout === key}">${label}</button>`).join('')}
+    </div>${plans.length ? `<div class="plans-period">${iconButton('plan-prev', '向前一周', 'left')}
+      <label class="plan-period-label">${shortDay(planStart)} — ${shortDay(end)}<input type="date" id="plan-jump-date" value="${planStart}" aria-label="跳到指定日期" title="跳到指定日期"></label>
+      ${iconButton('plan-next', '向后一周', 'right')}${button('plan-current', '本周', '')}</div>` : ''}</div>
+    ${plans.length ? (planLayout === 'timeline' ? timelineView(plans, entries, dates) : plansList(plans, entries, planStart, end))
+      : `${empty('还没有计划', 'plans', '添加长期任务，或为课程安排重复日期。')}<div class="plan-empty-actions">${button('new-plan', '新建长期任务', 'plus')}${button('new-course', '新建重复课程', 'plus')}</div>`}`;
+}
+
 function calendar(displayMonth, compact = false) {
   const [year, monthNumber] = displayMonth.split('-').map(Number);
   const first = new Date(year, monthNumber - 1, 1, 12);
   const offset = (first.getDay() + 6) % 7;
   const marked = new Set(active('tasks').filter((task) => !task.done && task.date).map((task) => task.date));
+  const plans = active('plans');
+  const courseIds = new Set(plans.filter((plan) => plan.kind === 'course').map((plan) => plan.id));
+  const recordedClasses = new Set(active('planEntries').filter((entry) => entry.kind === 'session'
+    && (entry.done || entry.notes) && courseIds.has(entry.planId)).map((entry) => entry.key));
   const side = `data-compact="${compact}"`;
   const current = today();
   const dayCells = Array.from({ length: 42 }, (_, index) => {
     const day = new Date(year, monthNumber - 1, 1 + index - offset, 12);
     const key = dateKey(day);
     const chosen = key === (view === 'calendar' ? selected : current);
+    const scheduled = recordedClasses.has(key) || plans.some((plan) => plan.kind === 'course' ? planActiveOn(plan, key) : plan.steps.some((step) => step.date === key));
     const classes = `calendar-cell${monthKey(day) !== displayMonth ? ' is-outside' : ''}${key === current ? ' is-today' : ''}${chosen ? ' is-selected' : ''}`;
-    return `<button type="button" class="${classes}" data-action="select-day" data-date="${key}" aria-label="${fullDateFormat.format(day)}${marked.has(key) ? '，有待办' : ''}" aria-pressed="${chosen}" ${key === current ? 'aria-current="date"' : ''}>${day.getDate()}${marked.has(key) ? '<span class="calendar-dot" aria-hidden="true"></span>' : ''}</button>`;
+    return `<button type="button" class="${classes}" data-action="select-day" data-date="${key}" aria-label="${fullDateFormat.format(day)}${marked.has(key) ? '，有待办' : ''}${scheduled ? '，有计划安排' : ''}" aria-pressed="${chosen}" ${key === current ? 'aria-current="date"' : ''}>${day.getDate()}${marked.has(key) || scheduled ? '<span class="calendar-dot" aria-hidden="true"></span>' : ''}</button>`;
   }).join('');
   return `<section class="calendar-card" aria-label="${compact ? '日历概览' : '月历'}">
     <div class="calendar-heading"><h2>${year} 年 ${monthNumber} 月</h2><div class="calendar-controls">
@@ -321,14 +465,14 @@ function todayView() {
       <button class="button button-secondary" type="submit">添加</button>
     </form>
     ${due.length ? taskRows(due) : empty('暂无待办', 'inbox', '在上方输入一件事，加入今天。')}
-  </section>${overdue.length ? `<section class="task-section">${section('已逾期')}${taskRows(overdue)}</section>` : ''}`;
+  </section>${dayPlansSection(current, '今日计划')}${overdue.length ? `<section class="task-section">${section('已逾期')}${taskRows(overdue)}</section>` : ''}`;
 }
 function calendarView() {
   const tasks = active('tasks').filter((task) => task.date === selected);
   return `${calendar(month)}<section class="task-section">
     ${section(`${dateFormat.format(fromKey(selected))}的待办`, button('new-task', '新建', 'plus', 'button-secondary', `data-date="${selected}"`))}
     ${tasks.length ? taskRows(tasks) : empty('这一天暂无待办', 'calendar')}
-  </section>`;
+  </section>${dayPlansSection(selected, '计划安排')}`;
 }
 function tasksView() {
   const tasks = active('tasks');
@@ -376,7 +520,7 @@ function remindersView() {
     ${reminders.length ? reminderRows(reminders) : empty('还没有每日提醒', 'clock', '可以设置每天固定时间提醒你。')}
   </section>${notificationPanel()}`;
 }
-const viewRenderers = { today: todayView, calendar: calendarView, tasks: tasksView, reminders: remindersView };
+const viewRenderers = { today: todayView, calendar: calendarView, tasks: tasksView, plans: plansView, reminders: remindersView };
 
 let mainMarkup = '';
 let miniCalendarMarkup = '';
@@ -386,8 +530,13 @@ function render() {
   $('#top-date').textContent = `${dateFormat.format(current)} · ${weekdayFormat.format(current)}`;
   $('#page-title').textContent = titles[view];
   $('#page-subtitle').textContent = {
-    today: fullDateFormat.format(current), calendar: '按日期查看和安排待办', tasks: '', reminders: '',
+    today: fullDateFormat.format(current), calendar: '按日期查看和安排待办', tasks: '', plans: '长期任务与重复课程', reminders: '',
   }[view];
+  const create = $('.top-create');
+  const createLabel = view === 'plans' ? '新建计划' : '新建待办';
+  create.dataset.action = view === 'plans' ? 'new-plan' : 'new-task';
+  create.setAttribute('aria-label', createLabel);
+  create.querySelector('span').textContent = createLabel;
   for (const control of document.querySelectorAll('[data-view]')) {
     control.classList.toggle('is-active', control.dataset.view === view);
     if (control.dataset.view === view) control.setAttribute('aria-current', 'page');
@@ -399,21 +548,35 @@ function render() {
     const focused = quick && document.activeElement === quick;
     const draft = quick?.value;
     const cursor = focused ? [quick.selectionStart, quick.selectionEnd] : null;
+    const timelineScroll = $('.timeline-scroll')?.scrollLeft;
+    const focusData = $('#main-content').contains(document.activeElement) ? document.activeElement.dataset : null;
     $('#main-content').innerHTML = nextMain;
     mainMarkup = nextMain;
+    $('.timeline-panel')?.style.setProperty('--timeline-days', timelineDays);
+    for (const mark of $('#main-content').querySelectorAll('[data-column]')) {
+      mark.style.setProperty('--timeline-start', mark.dataset.column);
+      if (mark.dataset.endColumn) mark.style.setProperty('--timeline-end', mark.dataset.endColumn);
+    }
+    if (timelineScroll && $('.timeline-scroll')) $('.timeline-scroll').scrollLeft = timelineScroll;
+    if (focusData?.action) {
+      const replacement = Array.from($('#main-content').querySelectorAll('button[data-action]')).find((el) =>
+        ['action', 'plan', 'key', 'date', 'layout', 'id'].every((key) => focusData[key] === el.dataset[key]));
+      replacement?.focus({ preventScroll: true });
+    }
     if (draft && $('#quick-title')) $('#quick-title').value = draft;
     if (cursor && $('#quick-title')) {
       $('#quick-title').focus({ preventScroll: true });
       $('#quick-title').setSelectionRange(...cursor);
     }
   }
-  const nextCalendar = view === 'calendar' ? '' : calendar(miniMonth, true);
+  const fullWidth = view === 'calendar' || view === 'plans';
+  const nextCalendar = fullWidth ? '' : calendar(miniMonth, true);
   if (nextCalendar !== miniCalendarMarkup) {
     $('#mini-calendar').innerHTML = nextCalendar;
     miniCalendarMarkup = nextCalendar;
   }
   const reminders = sortedReminders().filter((reminder) => reminder.enabled).slice(0, 3);
-  const nextReminders = view === 'reminders' ? '' : `<section class="panel reminders-card" aria-label="每日提醒概览">
+  const nextReminders = fullWidth || view === 'reminders' ? '' : `<section class="panel reminders-card" aria-label="每日提醒概览">
     ${section('每日提醒', iconButton('new-reminder', '新建提醒', 'plus'))}
     ${reminders.length ? reminderRows(reminders) : empty('暂无启用的提醒', 'clock')}
   </section>`;
@@ -421,8 +584,8 @@ function render() {
     $('#mini-reminders').innerHTML = nextReminders;
     miniRemindersMarkup = nextReminders;
   }
-  $('.right-rail').hidden = view === 'calendar';
-  $('.page-layout').classList.toggle('without-rail', view === 'calendar');
+  $('.right-rail').hidden = fullWidth;
+  $('.page-layout').classList.toggle('without-rail', fullWidth);
   updateStatus();
 }
 
@@ -443,6 +606,94 @@ function customField({ label = '', value = '' } = {}) {
     <input name="field-value" aria-label="字段内容" placeholder="填写内容" maxlength="120" value="${escape(value)}">
     ${iconButton('remove-field', '移除字段', 'close')}
   </div>`;
+}
+const rejectPlan = (message) => { throw new Error(message); };
+function stepLine({ id = randomId(), title = '', date = '' } = {}) {
+  return `<div class="plan-step-line" data-key="${escape(id)}">
+    <input name="step-title" aria-label="步骤名称" placeholder="例如：完成初稿" maxlength="160" value="${escape(title)}">
+    <input name="step-date" aria-label="步骤日期（可选）" type="date" value="${escape(date)}">
+    ${iconButton('remove-step', '移除步骤', 'close')}</div>`;
+}
+function setPlanKind(kind) {
+  const course = kind === 'course';
+  $('#plan-course-settings').hidden = !course;
+  $('#plan-step-editor').hidden = course;
+  $('#plan-end-date').required = !course;
+  $('#plan-end-label').textContent = course ? '结束日期（可选）' : '结束日期';
+  $('#editor-form [name=title]').placeholder = course ? '例如：口语课' : '例如：完成季度复盘';
+}
+function editPlan(id, requestedKind = 'project') {
+  const plan = id ? get('plans', id) : null;
+  if (id && (!plan || plan.deleted)) return;
+  const kind = plan?.kind || requestedKind;
+  const start = plan?.startDate || (view === 'calendar' ? selected : today());
+  const end = plan?.endDate ?? (kind === 'course' ? '' : planDate(start, 6));
+  const chosenDays = plan?.weekdays.length ? plan.weekdays : [planWeekday(start)];
+  editor = { type: 'plans', id, kind };
+  confirmation = false;
+  $('#editor-form').innerHTML = `${dialogHeading(plan ? '编辑计划' : '新建计划', 'close-editor')}
+    ${plan ? `<div>${planBadge(plan)}</div>` : formField('计划类型', `<select name="plan-kind"><option value="project">长期任务</option><option value="course" ${kind === 'course' ? 'selected' : ''}>重复课程</option></select>`)}
+    ${formField('计划名称', `<input name="title" required maxlength="160" value="${escape(plan?.title || '')}" autocomplete="off" autofocus>`)}
+    <div class="plan-date-grid">${formField('开始日期', `<input name="start-date" type="date" required value="${start}">`)}
+    <label class="form-field"><span id="plan-end-label">结束日期</span><input id="plan-end-date" name="end-date" type="date" value="${end}"></label></div>
+    <section id="plan-course-settings" class="plan-course-settings">
+      ${formField('重复频率', `<select name="repeat-every"><option value="1">每周</option><option value="2" ${plan?.repeatEvery === 2 ? 'selected' : ''}>每两周</option></select>`)}
+      <div class="form-field"><span>上课日</span><div class="plan-weekdays">${weekdays.map((day, index) => `<label class="plan-weekday"><input type="checkbox" name="weekday" value="${index + 1}" ${chosenDays.includes(index + 1) ? 'checked' : ''}><span>${day}</span></label>`).join('')}</div></div>
+    </section>
+    <section id="plan-step-editor" class="plan-step-editor"><div class="plan-step-actions"><span>分步完成</span>${button('add-step', '添加步骤', 'plus')}</div>
+      <div id="plan-steps">${(plan?.steps || []).map(stepLine).join('')}</div></section>
+    ${formField('备注', `<textarea name="notes" rows="3" maxlength="5000" placeholder="可以留空">${escape(plan?.notes || '')}</textarea>`)}
+    <p class="form-error" role="alert" hidden></p><div class="dialog-actions">
+    ${plan ? button('delete-record', '删除', '', 'button-danger') : ''}
+    ${button('close-editor', '取消', '')}<button type="submit" class="button button-primary">保存</button></div>`;
+  setPlanKind(kind);
+  $('#editor-dialog').showModal();
+}
+function planEditorSubmit(element, data) {
+  const previous = editor.id ? get('plans', editor.id) : null;
+  if (editor.id && (!previous || previous.deleted)) { showError(element, '该计划已删除。'); return; }
+  const kind = previous?.kind || data.get('plan-kind');
+  const steps = kind === 'project' ? Array.from(element.querySelectorAll('.plan-step-line'), (line) => ({
+    id: line.dataset.key, title: line.querySelector('[name=step-title]').value.trim(), date: line.querySelector('[name=step-date]').value,
+  })).filter((step) => step.title || step.date) : [];
+  const startDate = data.get('start-date');
+  const endDate = data.get('end-date');
+  try {
+    if (endDate && endDate < startDate) rejectPlan('结束日期不能早于开始日期。');
+    const plan = validatePlan({
+      id: editor.id || randomId(), title: data.get('title'), kind, startDate, endDate,
+      notes: data.get('notes'), steps, weekdays: kind === 'course' ? data.getAll('weekday').map(Number) : [],
+      repeatEvery: kind === 'course' ? Number(data.get('repeat-every')) : 1,
+      done: previous?.done ?? false, updatedAt: Date.now(), deleted: false,
+    }, rejectPlan);
+    if (view === 'plans' && (plan.startDate > planDate(planStart, timelineDays - 1) || (plan.endDate && plan.endDate < planStart))) {
+      planStart = weekStart(plan.startDate);
+    }
+    writeRecords('plans', [plan]);
+    toast(previous ? '计划已更新' : (kind === 'course' ? '重复课程已添加' : '长期任务已添加'));
+    $('#editor-dialog').close();
+  } catch (error) { showError(element, error.message); }
+}
+function editPlanEntry(plan, entry) {
+  editor = { type: 'planEntries', id: entry.id, planId: plan.id, key: entry.key };
+  $('#editor-form').innerHTML = `${dialogHeading(entry.kind === 'session' ? '课程记录' : '步骤记录', 'close-editor')}
+    <div class="plan-edit-heading"><strong>${escape(entry.title)}</strong><p class="form-help">${entry.date ? fullDateFormat.format(fromKey(entry.date)) : '未安排日期'}</p></div>
+    <label class="plan-entry-checkbox"><input type="checkbox" name="done" ${entry.done ? 'checked' : ''}>${entry.kind === 'session' ? '这节课已上完' : '这一步已完成'}</label>
+    ${formField(entry.kind === 'session' ? '上课笔记' : '完成记录', `<textarea name="notes" rows="5" maxlength="5000" placeholder="记录进展或下一步">${escape(entry.notes)}</textarea>`)}
+    <p class="form-error" role="alert" hidden></p><div class="dialog-actions">${button('close-editor', '取消', '')}<button class="button button-primary" type="submit">保存记录</button></div>`;
+  $('#editor-dialog').showModal();
+}
+function changePlanEntry(plan, entry, done, notes) {
+  const item = validatePlanEntry({ id: planEntryId(plan.id, entry.key), planId: plan.id, kind: entry.kind, key: entry.key, done, notes, updatedAt: Date.now(), deleted: false }, rejectPlan);
+  writeRecords('planEntries', [item]);
+}
+function planEntrySubmit(element, data) {
+  const plan = get('plans', editor.planId);
+  const entry = plan && planEntryLookup(plan, editor.key);
+  if (!entry || plan.deleted) { showError(element, '该安排已被移除。'); return; }
+  changePlanEntry(plan, entry, data.has('done'), data.get('notes'));
+  toast('记录已保存');
+  $('#editor-dialog').close();
 }
 function edit(type, id, date) {
   const item = id ? get(type, id) : null;
@@ -471,6 +722,8 @@ function editorSubmit(event) {
   event.preventDefault();
   if (!editor) return;
   const form = new FormData(event.target);
+  if (editor.type === 'plans') { planEditorSubmit(event.target, form); return; }
+  if (editor.type === 'planEntries') { planEntrySubmit(event.target, form); return; }
   const title = form.get('title').trim();
   if (!title) { showError(event.target, '请填写名称。'); return; }
   const previous = editor.id ? get(editor.type, editor.id) : null;
@@ -501,7 +754,7 @@ function renderSyncDialog() {
   const form = $('#sync-form');
   const oldCode = form.querySelector('[name=code]');
   if (oldCode?.value || form.querySelector('.form-error:not([hidden])')) return;
-  const backupMarkup = `<div class="backup-actions"><p>导出任务和提醒，可在日序重新导入。</p>
+  const backupMarkup = `<div class="backup-actions"><p>导出待办、计划、完成记录和提醒，可在日序重新导入。</p>
     ${button('export-backup', '导出备份', '')}${button('choose-backup', '导入备份', '')}
     <input id="backup-file" type="file" accept=".json,application/json" hidden></div>`;
   const status = $('#sync-label').textContent;
@@ -575,7 +828,10 @@ async function logOut() {
 }
 
 function exportBackup() {
-  const content = { format: 'dayorder', version: 1, exportedAt: new Date().toISOString(), tasks: active('tasks'), reminders: active('reminders') };
+  const activePlanIds = new Set(active('plans').map((plan) => plan.id));
+  const records = Object.fromEntries(collections.map((type) => [type, active(type)]));
+  records.planEntries = records.planEntries.filter((entry) => activePlanIds.has(entry.planId));
+  const content = { format: 'dayorder', version: 1, exportedAt: new Date().toISOString(), ...records };
   const url = URL.createObjectURL(new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
@@ -595,6 +851,10 @@ function validZone(zone) {
 }
 function restoreRecords(type, records) {
   if (!Array.isArray(records) || records.length > 5000) throw new Error('格式不正确');
+  if (type === 'plans' || type === 'planEntries') {
+    const validate = type === 'plans' ? validatePlan : validatePlanEntry;
+    return records.map((record) => validate({ ...record, updatedAt: Date.now(), deleted: false }, rejectPlan));
+  }
   return records.map((record) => {
     if (!record || typeof record.title !== 'string' || !record.title.trim() || record.title.length > 160
       || typeof record.id !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(record.id)) throw new Error('格式不正确');
@@ -616,8 +876,8 @@ async function importBackup(file) {
     if (file.size > 10_000_000) throw new Error('文件过大');
     const data = JSON.parse(await file.text());
     if (data.format !== 'dayorder' || data.version !== 1) throw new Error('格式不正确');
-    const changes = Object.fromEntries(collections.map((type) => [type, restoreRecords(type, data[type])]));
-    if (!window.confirm(`导入 ${changes.tasks.length} 项待办、${changes.reminders.length} 项提醒？备份中的同一条记录会覆盖现有内容。`)) return;
+    const changes = Object.fromEntries(collections.map((type) => [type, restoreRecords(type, data[type] ?? [])]));
+    if (!window.confirm(`导入 ${changes.tasks.length} 项待办、${changes.plans.length} 项计划、${changes.planEntries.length} 条完成记录、${changes.reminders.length} 项提醒？备份中的同一条记录会覆盖现有内容。`)) return;
     for (const type of collections) writeRecords(type, changes[type]);
     toast('备份已导入');
   } catch { toast('无法导入，请选择日序导出的有效备份文件。', true); }
@@ -708,7 +968,7 @@ document.addEventListener('click', (event) => {
   const control = event.target.closest('button');
   if (!control) return;
   if (control.dataset.view) { navigate(control.dataset.view); return; }
-  const { action, id, date, compact } = control.dataset;
+  const { action, id, date, compact, plan: planId, key, layout } = control.dataset;
   switch (action) {
     case 'new-task': edit('tasks', null, date); break;
     case 'edit-task': edit('tasks', id); break;
@@ -725,6 +985,35 @@ document.addEventListener('click', (event) => {
       break;
     }
     case 'task-filter': filter = control.dataset.filter; render(); break;
+    case 'new-plan': editPlan(null); break;
+    case 'new-course': editPlan(null, 'course'); break;
+    case 'edit-plan': editPlan(planId); break;
+    case 'plan-layout': planLayout = layout; writeStorage('plan-layout', layout); render(); break;
+    case 'plan-prev': case 'plan-next': case 'plan-current': {
+      const target = action === 'plan-current' ? weekStart(today()) : planDate(planStart, action === 'plan-prev' ? -7 : 7);
+      if (target && planDate(target, timelineDays - 1)) { planStart = target; render(); }
+      break;
+    }
+    case 'show-plan':
+      openedPlan = planId;
+      planLayout = 'list';
+      navigate('plans');
+      Array.from(document.querySelectorAll('.plan-card')).find((card) => card.dataset.plan === planId)?.scrollIntoView({ block: 'nearest' });
+      break;
+    case 'expand-plan': openedPlan = openedPlan === planId ? '' : planId; render(); break;
+    case 'toggle-plan': {
+      const plan = get('plans', planId);
+      if (plan?.kind === 'project' && !plan.deleted) writeRecords('plans', [{ id: plan.id, done: !plan.done }]);
+      break;
+    }
+    case 'edit-plan-entry': case 'toggle-plan-entry': {
+      const plan = get('plans', planId);
+      const entry = plan && planEntryLookup(plan, key);
+      if (!entry || plan.deleted) break;
+      if (action === 'edit-plan-entry') editPlanEntry(plan, entry);
+      else changePlanEntry(plan, entry, !entry.done, entry.notes);
+      break;
+    }
     case 'select-day': selected = date; month = date.slice(0, 7); navigate('calendar'); break;
     case 'calendar-today': selected = today(); month = selected.slice(0, 7); render(); break;
     case 'prev-month': case 'next-month': {
@@ -746,6 +1035,14 @@ document.addEventListener('click', (event) => {
       break;
     }
     case 'remove-field': control.closest('.custom-field').remove(); break;
+    case 'add-step': {
+      const list = $('#plan-steps');
+      if (list.childElementCount >= 20) { showError($('#editor-form'), '一项计划最多可以添加 20 个步骤。'); break; }
+      list.insertAdjacentHTML('beforeend', stepLine());
+      list.lastElementChild.querySelector('input').focus();
+      break;
+    }
+    case 'remove-step': control.closest('.plan-step-line').remove(); break;
     case 'delete-record':
       if (!editor?.id) break;
       if (!confirmation) { confirmation = true; control.textContent = '确认删除？'; break; }
@@ -764,6 +1061,14 @@ document.addEventListener('click', (event) => {
 });
 $('#editor-dialog').addEventListener('close', () => { editor = null; });
 $('#editor-form').addEventListener('submit', editorSubmit);
+$('#editor-form').addEventListener('change', (event) => {
+  if (event.target.name === 'plan-kind') setPlanKind(event.target.value);
+});
+$('#main-content').addEventListener('change', (event) => {
+  if (event.target.id !== 'plan-jump-date' || !isPlanDay(event.target.value)) return;
+  const target = weekStart(event.target.value);
+  if (target && planDate(target, timelineDays - 1)) { planStart = target; render(); }
+});
 $('#sync-button').addEventListener('click', openSync);
 $('#sync-form').addEventListener('submit', (event) => { void login(event).then(preparePush); });
 $('#sync-form').addEventListener('input', (event) => {
