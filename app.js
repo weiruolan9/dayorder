@@ -1,6 +1,6 @@
 import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=92741713b582';
 import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=3f23bc6c1164';
-import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=6ec09e866dbd';
+import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=e38bc43a9380';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
