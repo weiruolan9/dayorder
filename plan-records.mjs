@@ -3,7 +3,12 @@ export const recordKinds = {
   reminder: 'reminders',
   plan: 'plans',
   plan_entry: 'planEntries',
+  note: 'notes',
+  note_group: 'noteGroups',
 };
+
+export const NOTE_BODY_LIMIT = 16000;
+export const NOTE_GROUP_NAME_LIMIT = 60;
 
 function recordId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value) && !value.includes('--');
@@ -75,10 +80,28 @@ export function validatePlanEntry(record, invalid) {
   return { id, planId, kind, key, done, notes: text(notes, 5000, invalid), updatedAt, deleted };
 }
 
+export function validateNote(record, invalid) {
+  validateVersion(record, invalid);
+  const { id, date, groupId = '', updatedAt, deleted } = record;
+  if (!recordId(id) || (groupId !== '' && !recordId(groupId)) || !calendarDate(date)) invalid('速记日期或分组有误。');
+  const title = text(record.title ?? '', 160, invalid).trim();
+  const body = text(record.body ?? '', NOTE_BODY_LIMIT, invalid);
+  if (!deleted && !body.trim()) invalid('请写下速记正文。');
+  return { id, title: deleted ? '' : title, body: deleted ? '' : body, date, groupId, updatedAt, deleted };
+}
+
+export function validateNoteGroup(record, invalid) {
+  validateVersion(record, invalid);
+  const { id, updatedAt, deleted } = record;
+  if (!recordId(id) || ['all', 'ungrouped'].includes(id)) invalid('速记分组标识有误。');
+  const name = text(record.name ?? '', NOTE_GROUP_NAME_LIMIT, invalid).trim();
+  if (!deleted && !name) invalid('请填写分组名称。');
+  return { id, name, updatedAt, deleted };
+}
+
 export function syncGroups(data, invalid) {
   if (!isObject(data) || !Array.isArray(data.tasks) || !Array.isArray(data.reminders)
-    || (data.plans !== undefined && !Array.isArray(data.plans))
-    || (data.planEntries !== undefined && !Array.isArray(data.planEntries))) invalid('同步的数据格式有误。');
+    || Object.values(recordKinds).some((collection) => data[collection] !== undefined && !Array.isArray(data[collection]))) invalid('同步的数据格式有误。');
   const groups = Object.entries(recordKinds).map(([kind, collection]) => [kind, data[collection] ?? []]);
   if (groups.reduce((count, [, records]) => count + records.length, 0) > 1200) invalid('单次同步的记录过多。');
   return groups;

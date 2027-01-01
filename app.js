@@ -1,14 +1,15 @@
 import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=92741713b582';
-import { validatePlan, validatePlanEntry } from './plan-records.mjs?v=c131574bb11f';
+import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=3f23bc6c1164';
+import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=6ec09e866dbd';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
 const escape = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
-const titles = { today: '今天', calendar: '日历', tasks: '待办', plans: '计划', reminders: '提醒' };
+const titles = { today: '今天', calendar: '日历', tasks: '待办', plans: '计划', notes: '速记', reminders: '提醒' };
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-const collections = ['tasks', 'reminders', 'plans', 'planEntries'];
+const collections = Object.values(recordKinds);
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
 const cloudApi = document.documentElement.dataset.apiOrigin || '';
 const deviceOnly = document.documentElement.dataset.edition === 'local';
@@ -71,6 +72,8 @@ const weekStart = (day) => planDate(day, 1 - planWeekday(day));
 let planStart = weekStart(today());
 let planLayout = readStorage('plan-layout') === 'list' ? 'list' : 'timeline';
 let openedPlan = '';
+let noteGroup = ALL_NOTES;
+let noteQuery = '';
 
 function getView() {
   const route = location.hash.slice(1);
@@ -116,12 +119,13 @@ function writeRecords(type, changes) {
     store[type] = mergeRecords(store[type], [record]);
     if (!deviceOnly) store.pending[type] = mergeRecords(store.pending[type], [record]);
   }
-  saveLocal();
+  const saved = saveLocal();
   render();
   if (authenticated) {
     if (cloudApi && !syncing && navigator.onLine) void sync();
     else scheduleSync(160);
   }
+  return saved;
 }
 
 async function api(path, body, keepalive = false) {
@@ -144,16 +148,36 @@ async function api(path, body, keepalive = false) {
     return data;
   } finally { clearTimeout(timeout); }
 }
+
+function notesView() {
+  const groups = active('noteGroups');
+  if (noteGroup !== ALL_NOTES && noteGroup !== UNGROUPED_NOTES && !groups.some(({ id }) => id === noteGroup)) noteGroup = ALL_NOTES;
+  return renderNotes({ notes: active('notes'), groups, selectedGroup: noteGroup, query: noteQuery });
+}
 function scheduleSync(delay) {
   clearTimeout(syncSoon);
   syncSoon = setTimeout(() => { void sync(); }, delay);
+}
+function syncBatch(limit, byteLimit) {
+  const batch = emptyCollections();
+  const encoder = new TextEncoder();
+  let bytes = encoder.encode(JSON.stringify(batch)).length;
+  for (const type of collections) {
+    for (const record of store.pending[type].slice(0, limit)) {
+      const size = encoder.encode(JSON.stringify(record)).length + 1;
+      if (bytes + size > byteLimit && Object.values(batch).some((items) => items.length)) return batch;
+      batch[type].push(record);
+      bytes += size;
+    }
+  }
+  return batch;
 }
 function flushOnHide() {
   if (!cloudApi || !authenticated || mode !== 'account' || !navigator.onLine) return;
   refreshLocal();
   if (!pendingCount()) return;
   // Leave these changes queued locally until a foreground sync acknowledges them.
-  const batch = Object.fromEntries(collections.map((type) => [type, store.pending[type].slice(0, 1)]));
+  const batch = syncBatch(1, 30_000);
   void api('sync', batch, true).catch(() => {});
 }
 async function sync() {
@@ -161,7 +185,7 @@ async function sync() {
   if (!authenticated || mode !== 'account' || !navigator.onLine) return false;
   refreshLocal();
   // Send one bounded batch and preserve any records edited while it is in flight.
-  const outgoing = Object.fromEntries(collections.map((type) => [type, store.pending[type].slice(0, cloudApi ? 3 : 50)]));
+  const outgoing = syncBatch(cloudApi ? 3 : 50, cloudApi ? 30_000 : 500_000);
   const sending = collections.some((type) => outgoing[type].length);
   syncing = (async () => {
     try {
@@ -334,33 +358,43 @@ function timelineView(plans, entries, dates) {
   const headers = dates.map((day, index) => `<button type="button" class="timeline-day${dateClass(day)}" data-action="select-day" data-date="${day}" aria-label="查看${dayLabel(day)}">${weekdays[planWeekday(day) - 1]}<time datetime="${day}">${index === 0 || day.endsWith('-01') ? shortDay(day) : Number(day.slice(8))}</time></button>`).join('');
   const slots = dates.map((day) => `<span class="timeline-slot${dateClass(day)}" data-column="${columns.get(day)}" aria-hidden="true"></span>`).join('');
   const rows = plans.map((plan) => {
-    if (plan.kind === 'project' && (plan.startDate > last || plan.endDate < first)) return '';
+    const project = plan.kind === 'project';
+    if (project && (plan.startDate > last || plan.endDate < first)) return '';
     const attrs = planAttrs(plan.id);
     const progress = planProgress(plan, entries);
-    const items = planEntriesFor(plan, entries, first, last).filter((entry) => entry.date);
-    if (plan.kind === 'course' && !items.length) return '';
-    let marks = '';
-    if (plan.kind === 'project') {
+    const items = project ? planEntriesFor(plan, entries) : planEntriesFor(plan, entries, first, last);
+    if (!project && !items.length) return '';
+
+    let marks;
+    if (project) {
       const start = columns.get(plan.startDate < first ? first : plan.startDate);
       const end = columns.get(plan.endDate > last ? last : plan.endDate) + 1;
       const label = planProgressText(plan, progress);
       marks = `<button type="button" class="timeline-bar project-bar${progress.done ? ' is-done' : ''}" data-action="show-plan" ${attrs} aria-label="${escape(plan.title)}，${label}" data-column="${start}" data-end-column="${end}">${end - start > 2 ? `<span>${label}</span>` : ''}</button>`;
+    } else {
+      marks = items.map((entry) => {
+        const title = `${entry.title} · ${dayLabel(entry.date)}${entry.done ? ' · 已完成' : ''}`;
+        return `<button class="timeline-session${entry.done ? ' is-done' : ''}" type="button" data-action="edit-plan-entry" ${planAttrs(plan.id, entry.key)} title="${escape(title)}" aria-label="${escape(title)}" data-column="${columns.get(entry.date)}">${entry.done ? icon('check') : ''}</button>`;
+      }).join('');
     }
-    const byDate = items.reduce((groups, entry) => {
-      if (!groups.has(entry.date)) groups.set(entry.date, []);
-      groups.get(entry.date).push(entry);
-      return groups;
-    }, new Map());
-    marks += Array.from(byDate, ([date, itemsOnDay]) => {
-      const course = plan.kind === 'course';
-      const entry = itemsOnDay[0];
-      const done = itemsOnDay.every((item) => item.done);
-      const action = itemsOnDay.length > 1 ? 'show-plan' : 'edit-plan-entry';
-      const title = itemsOnDay.length > 1 ? `${dayLabel(date)} · ${itemsOnDay.length} 个步骤` : `${entry.title} · ${dayLabel(date)}${done ? ' · 已完成' : ''}`;
-      return `<button class="${course ? 'timeline-session' : 'timeline-step'}${done ? ' is-done' : ''}" type="button" data-action="${action}" ${planAttrs(plan.id, entry.key)} title="${escape(title)}" aria-label="${escape(title)}" data-column="${columns.get(date)}">${done ? icon('check') : itemsOnDay.length > 1 ? `<span>${itemsOnDay.length}</span>` : ''}</button>`;
+
+    const steps = project ? [...items].sort((a, b) => (a.date || '9999-99-99').localeCompare(b.date || '9999-99-99')) : [];
+    const stepRows = steps.map((step) => {
+      const date = step.date;
+      const column = columns.get(date);
+      const dateText = date ? `${date.slice(0, 4) === today().slice(0, 4) ? '' : `${date.slice(0, 4)}/`}${shortDay(date)}` : '未排期';
+      const label = `${step.title} · ${date ? fullDateFormat.format(fromKey(date)) : '未安排日期'}${step.done ? ' · 已完成' : ''}`;
+      const stepAttrs = planAttrs(plan.id, step.key);
+      const dateLine = date ? `<time class="timeline-step-date${column ? ' is-in-window' : ''}" datetime="${date}">${dateText}</time>` : `<span class="timeline-step-date">${dateText}</span>`;
+      return `<div class="timeline-row timeline-step-row${step.done ? ' is-done' : ''}">
+        <div class="timeline-label"><button class="timeline-step-label" type="button" data-action="edit-plan-entry" ${stepAttrs} title="${escape(label)}" aria-label="${escape(label)}">
+          <span class="timeline-step-name">${escape(step.title)}</span>${dateLine}</button></div>
+        <div class="timeline-track">${slots}${column ? `<button class="timeline-step${step.done ? ' is-done' : ''}" type="button" data-action="edit-plan-entry" ${stepAttrs} title="${escape(label)}" aria-label="${escape(label)}" data-column="${column}">${step.done ? icon('check') : ''}</button>` : ''}</div>
+      </div>`;
     }).join('');
-    return `<div class="timeline-row"><div class="timeline-label"><button type="button" class="timeline-plan-button" data-action="show-plan" ${attrs}>
-      <strong>${escape(plan.title)}</strong>${planBadge(plan)}</button></div><div class="timeline-track">${slots}${marks}</div></div>`;
+
+    return `<div class="timeline-row${steps.length ? ' timeline-project-row' : ''}"><div class="timeline-label"><button type="button" class="timeline-plan-button" data-action="show-plan" ${attrs}>
+      <strong>${escape(plan.title)}</strong>${planBadge(plan)}</button></div><div class="timeline-track">${slots}${marks}</div></div>${stepRows}`;
   }).join('');
   return `<section class="timeline-panel" aria-label="计划时间轴">
     <div class="timeline-scroll" tabindex="0" aria-label="横向滑动查看日期"><div class="timeline-head"><span class="timeline-header-label">计划 / 日期</span><div class="timeline-dates">${headers}</div></div>${rows}</div>
@@ -520,7 +554,7 @@ function remindersView() {
     ${reminders.length ? reminderRows(reminders) : empty('还没有每日提醒', 'clock', '可以设置每天固定时间提醒你。')}
   </section>${notificationPanel()}`;
 }
-const viewRenderers = { today: todayView, calendar: calendarView, tasks: tasksView, plans: plansView, reminders: remindersView };
+const viewRenderers = { today: todayView, calendar: calendarView, tasks: tasksView, plans: plansView, notes: notesView, reminders: remindersView };
 
 let mainMarkup = '';
 let miniCalendarMarkup = '';
@@ -530,11 +564,13 @@ function render() {
   $('#top-date').textContent = `${dateFormat.format(current)} · ${weekdayFormat.format(current)}`;
   $('#page-title').textContent = titles[view];
   $('#page-subtitle').textContent = {
-    today: fullDateFormat.format(current), calendar: '按日期查看和安排待办', tasks: '', plans: '长期任务与重复课程', reminders: '',
+    today: fullDateFormat.format(current), calendar: '按日期查看和安排待办', tasks: '', plans: '长期任务与重复课程', notes: '', reminders: '',
   }[view];
   const create = $('.top-create');
-  const createLabel = view === 'plans' ? '新建计划' : '新建待办';
-  create.dataset.action = view === 'plans' ? 'new-plan' : 'new-task';
+  const [createLabel, createAction] = {
+    plans: ['新建计划', 'new-plan'], notes: ['写速记', 'new-note'],
+  }[view] || ['新建待办', 'new-task'];
+  create.dataset.action = createAction;
   create.setAttribute('aria-label', createLabel);
   create.querySelector('span').textContent = createLabel;
   for (const control of document.querySelectorAll('[data-view]')) {
@@ -548,9 +584,19 @@ function render() {
     const focused = quick && document.activeElement === quick;
     const draft = quick?.value;
     const cursor = focused ? [quick.selectionStart, quick.selectionEnd] : null;
+    const search = $('#notes-search');
     const timelineScroll = $('.timeline-scroll')?.scrollLeft;
     const focusData = $('#main-content').contains(document.activeElement) ? document.activeElement.dataset : null;
-    $('#main-content').innerHTML = nextMain;
+    if (view === 'notes' && search) {
+      const template = document.createElement('template');
+      template.innerHTML = nextMain;
+      for (const selector of ['.notes-controls-actions', '.notes-groups', '.notes-results']) {
+        const region = $(selector);
+        const markup = template.content.querySelector(selector).innerHTML;
+        if (region.innerHTML !== markup) region.innerHTML = markup;
+      }
+      if (document.activeElement !== search && search.value !== noteQuery) search.value = noteQuery;
+    } else $('#main-content').innerHTML = nextMain;
     mainMarkup = nextMain;
     $('.timeline-panel')?.style.setProperty('--timeline-days', timelineDays);
     for (const mark of $('#main-content').querySelectorAll('[data-column]')) {
@@ -560,7 +606,7 @@ function render() {
     if (timelineScroll && $('.timeline-scroll')) $('.timeline-scroll').scrollLeft = timelineScroll;
     if (focusData?.action) {
       const replacement = Array.from($('#main-content').querySelectorAll('button[data-action]')).find((el) =>
-        ['action', 'plan', 'key', 'date', 'layout', 'id'].every((key) => focusData[key] === el.dataset[key]));
+        ['action', 'plan', 'key', 'date', 'layout', 'id', 'group'].every((key) => focusData[key] === el.dataset[key]));
       replacement?.focus({ preventScroll: true });
     }
     if (draft && $('#quick-title')) $('#quick-title').value = draft;
@@ -569,7 +615,7 @@ function render() {
       $('#quick-title').setSelectionRange(...cursor);
     }
   }
-  const fullWidth = view === 'calendar' || view === 'plans';
+  const fullWidth = ['calendar', 'plans', 'notes'].includes(view);
   const nextCalendar = fullWidth ? '' : calendar(miniMonth, true);
   if (nextCalendar !== miniCalendarMarkup) {
     $('#mini-calendar').innerHTML = nextCalendar;
@@ -675,25 +721,88 @@ function planEditorSubmit(element, data) {
   } catch (error) { showError(element, error.message); }
 }
 function editPlanEntry(plan, entry) {
-  editor = { type: 'planEntries', id: entry.id, planId: plan.id, key: entry.key };
+  editor = { type: 'planEntries', id: entry.id, planId: plan.id, key: entry.key, entry };
+  const course = entry.kind === 'session';
   $('#editor-form').innerHTML = `${dialogHeading(entry.kind === 'session' ? '课程记录' : '步骤记录', 'close-editor')}
-    <div class="plan-edit-heading"><strong>${escape(entry.title)}</strong><p class="form-help">${entry.date ? fullDateFormat.format(fromKey(entry.date)) : '未安排日期'}</p></div>
-    <label class="plan-entry-checkbox"><input type="checkbox" name="done" ${entry.done ? 'checked' : ''}>${entry.kind === 'session' ? '这节课已上完' : '这一步已完成'}</label>
-    ${formField(entry.kind === 'session' ? '上课笔记' : '完成记录', `<textarea name="notes" rows="5" maxlength="5000" placeholder="记录进展或下一步">${escape(entry.notes)}</textarea>`)}
+    <div class="plan-edit-heading"><strong>${escape(entry.title)}</strong>${course ? `<p class="form-help">${fullDateFormat.format(fromKey(entry.date))}</p>` : ''}</div>
+    ${course ? '' : formField('步骤日期（可选）', `<input type="date" name="step-date" value="${entry.date}" min="${plan.startDate}" max="${plan.endDate}">`)}
+    <label class="plan-entry-checkbox"><input type="checkbox" name="done" ${entry.done ? 'checked' : ''}>${course ? '这节课已上完' : '这一步已完成'}</label>
+    ${formField(course ? '上课笔记' : '完成记录', `<textarea name="notes" rows="5" maxlength="5000" placeholder="记录进展或下一步">\n${escape(entry.notes)}</textarea>`)}
     <p class="form-error" role="alert" hidden></p><div class="dialog-actions">${button('close-editor', '取消', '')}<button class="button button-primary" type="submit">保存记录</button></div>`;
   $('#editor-dialog').showModal();
 }
-function changePlanEntry(plan, entry, done, notes) {
-  const item = validatePlanEntry({ id: planEntryId(plan.id, entry.key), planId: plan.id, kind: entry.kind, key: entry.key, done, notes, updatedAt: Date.now(), deleted: false }, rejectPlan);
-  writeRecords('planEntries', [item]);
+function changePlanEntry(plan, entry, changes) {
+  refreshLocal();
+  const latestPlan = get('plans', plan.id);
+  const latestEntry = latestPlan && planEntryLookup(latestPlan, entry.key);
+  if (!latestEntry || latestPlan.deleted) rejectPlan('该安排已被移除。');
+  const updatedPlan = latestEntry.kind === 'step' && changes.date !== undefined && changes.date !== latestEntry.date ? validatePlan({
+    ...latestPlan, steps: latestPlan.steps.map((step) => step.id === entry.key ? { ...step, date: changes.date } : step),
+  }, rejectPlan) : null;
+  const done = changes.done ?? latestEntry.done;
+  const notes = changes.notes ?? latestEntry.notes;
+  const updatedEntry = done !== latestEntry.done || notes !== latestEntry.notes ? validatePlanEntry({
+    id: planEntryId(plan.id, entry.key), planId: plan.id, kind: entry.kind, key: entry.key,
+    done, notes, updatedAt: Date.now(), deleted: false,
+  }, rejectPlan) : null;
+  if (updatedPlan) writeRecords('plans', [updatedPlan]);
+  if (updatedEntry) writeRecords('planEntries', [updatedEntry]);
 }
 function planEntrySubmit(element, data) {
   const plan = get('plans', editor.planId);
   const entry = plan && planEntryLookup(plan, editor.key);
   if (!entry || plan.deleted) { showError(element, '该安排已被移除。'); return; }
-  changePlanEntry(plan, entry, data.has('done'), data.get('notes'));
-  toast('记录已保存');
-  $('#editor-dialog').close();
+  const date = data.get('step-date');
+  const notes = data.get('notes');
+  const done = data.has('done');
+  try {
+    const changes = {};
+    if (entry.kind === 'step' && date !== editor.entry.date) changes.date = date;
+    if (notes !== editor.entry.notes) changes.notes = notes;
+    if (done !== editor.entry.done) changes.done = done;
+    changePlanEntry(plan, entry, changes);
+    toast('记录已保存');
+    $('#editor-dialog').close();
+  } catch (error) { showError(element, error.message); }
+}
+function editNote(type, id) {
+  const item = id ? get(type, id) : null;
+  if (id && (!item || item.deleted)) return;
+  editor = { type, id };
+  confirmation = false;
+  const group = type === 'noteGroups';
+  $('#editor-dialog').classList.toggle('note-dialog', !group);
+  $('#editor-form').innerHTML = group ? renderNoteGroupEditor(item)
+    : renderNoteEditor({ note: item, groups: active('noteGroups'), date: today(), selectedGroup: noteGroup });
+  $('#editor-dialog').showModal();
+}
+function noteEditorSubmit(element, data) {
+  const type = editor.type;
+  const previous = editor.id ? get(type, editor.id) : null;
+  if (editor.id && (!previous || previous.deleted)) { showError(element, '这条记录已在另一台设备删除。'); return; }
+  const base = { id: editor.id || randomId(), updatedAt: Date.now(), deleted: false };
+  try {
+    if (type === 'noteGroups') {
+      const group = validateNoteGroup({ ...base, name: data.get('name') }, rejectPlan);
+      if (active(type).some(({ id, name }) => id !== group.id && name.toLocaleLowerCase('zh-CN') === group.name.toLocaleLowerCase('zh-CN'))) {
+        showError(element, '已有同名分组。');
+        return;
+      }
+      noteGroup = group.id;
+      const saved = writeRecords(type, [group]);
+      toast(saved ? '分组已保存' : '本机存储空间不足，请检查同步状态。', !saved);
+    } else {
+      const groupId = data.get('group-id') || '';
+      const group = groupId && get('noteGroups', groupId);
+      const note = validateNote({ ...base, title: data.get('title'), body: data.get('body'), date: data.get('date'),
+        groupId: group && !group.deleted ? group.id : '' }, rejectPlan);
+      noteQuery = '';
+      if (noteGroup !== ALL_NOTES) noteGroup = note.groupId || UNGROUPED_NOTES;
+      const saved = writeRecords(type, [note]);
+      toast(saved ? '速记已保存' : '本机存储空间不足，请检查同步状态。', !saved);
+    }
+    $('#editor-dialog').close();
+  } catch (error) { showError(element, error.message); }
 }
 function edit(type, id, date) {
   const item = id ? get(type, id) : null;
@@ -724,6 +833,7 @@ function editorSubmit(event) {
   const form = new FormData(event.target);
   if (editor.type === 'plans') { planEditorSubmit(event.target, form); return; }
   if (editor.type === 'planEntries') { planEntrySubmit(event.target, form); return; }
+  if (editor.type === 'notes' || editor.type === 'noteGroups') { noteEditorSubmit(event.target, form); return; }
   const title = form.get('title').trim();
   if (!title) { showError(event.target, '请填写名称。'); return; }
   const previous = editor.id ? get(editor.type, editor.id) : null;
@@ -754,7 +864,7 @@ function renderSyncDialog() {
   const form = $('#sync-form');
   const oldCode = form.querySelector('[name=code]');
   if (oldCode?.value || form.querySelector('.form-error:not([hidden])')) return;
-  const backupMarkup = `<div class="backup-actions"><p>导出待办、计划、完成记录和提醒，可在日序重新导入。</p>
+  const backupMarkup = `<div class="backup-actions"><p>导出待办、计划、完成记录、速记、分组和提醒，可在日序重新导入。</p>
     ${button('export-backup', '导出备份', '')}${button('choose-backup', '导入备份', '')}
     <input id="backup-file" type="file" accept=".json,application/json" hidden></div>`;
   const status = $('#sync-label').textContent;
@@ -851,8 +961,8 @@ function validZone(zone) {
 }
 function restoreRecords(type, records) {
   if (!Array.isArray(records) || records.length > 5000) throw new Error('格式不正确');
-  if (type === 'plans' || type === 'planEntries') {
-    const validate = type === 'plans' ? validatePlan : validatePlanEntry;
+  const validate = { plans: validatePlan, planEntries: validatePlanEntry, notes: validateNote, noteGroups: validateNoteGroup }[type];
+  if (validate) {
     return records.map((record) => validate({ ...record, updatedAt: Date.now(), deleted: false }, rejectPlan));
   }
   return records.map((record) => {
@@ -877,7 +987,10 @@ async function importBackup(file) {
     const data = JSON.parse(await file.text());
     if (data.format !== 'dayorder' || data.version !== 1) throw new Error('格式不正确');
     const changes = Object.fromEntries(collections.map((type) => [type, restoreRecords(type, data[type] ?? [])]));
-    if (!window.confirm(`导入 ${changes.tasks.length} 项待办、${changes.plans.length} 项计划、${changes.planEntries.length} 条完成记录、${changes.reminders.length} 项提醒？备份中的同一条记录会覆盖现有内容。`)) return;
+    const counts = { tasks: '项待办', plans: '项计划', planEntries: '条完成记录', reminders: '项提醒', notes: '条速记', noteGroups: '个分组' };
+    const summary = Object.entries(counts).filter(([type]) => changes[type].length).map(([type, label]) => `${changes[type].length} ${label}`).join('、');
+    if (!summary) { toast('备份里还没有记录。'); return; }
+    if (!window.confirm(`导入 ${summary}？备份中的同一条记录会覆盖现有内容。`)) return;
     for (const type of collections) writeRecords(type, changes[type]);
     toast('备份已导入');
   } catch { toast('无法导入，请选择日序导出的有效备份文件。', true); }
@@ -968,7 +1081,7 @@ document.addEventListener('click', (event) => {
   const control = event.target.closest('button');
   if (!control) return;
   if (control.dataset.view) { navigate(control.dataset.view); return; }
-  const { action, id, date, compact, plan: planId, key, layout } = control.dataset;
+  const { action, id, date, compact, plan: planId, key, layout, group } = control.dataset;
   switch (action) {
     case 'new-task': edit('tasks', null, date); break;
     case 'edit-task': edit('tasks', id); break;
@@ -988,6 +1101,11 @@ document.addEventListener('click', (event) => {
     case 'new-plan': editPlan(null); break;
     case 'new-course': editPlan(null, 'course'); break;
     case 'edit-plan': editPlan(planId); break;
+    case 'new-note': editNote('notes'); break;
+    case 'edit-note': editNote('notes', id); break;
+    case 'new-note-group': editNote('noteGroups'); break;
+    case 'edit-note-group': editNote('noteGroups', id); break;
+    case 'filter-notes': noteGroup = group; render(); break;
     case 'plan-layout': planLayout = layout; writeStorage('plan-layout', layout); render(); break;
     case 'plan-prev': case 'plan-next': case 'plan-current': {
       const target = action === 'plan-current' ? weekStart(today()) : planDate(planStart, action === 'plan-prev' ? -7 : 7);
@@ -1011,7 +1129,10 @@ document.addEventListener('click', (event) => {
       const entry = plan && planEntryLookup(plan, key);
       if (!entry || plan.deleted) break;
       if (action === 'edit-plan-entry') editPlanEntry(plan, entry);
-      else changePlanEntry(plan, entry, !entry.done, entry.notes);
+      else {
+        try { changePlanEntry(plan, entry, { done: !entry.done }); }
+        catch (error) { toast(error.message, true); }
+      }
       break;
     }
     case 'select-day': selected = date; month = date.slice(0, 7); navigate('calendar'); break;
@@ -1046,7 +1167,8 @@ document.addEventListener('click', (event) => {
     case 'delete-record':
       if (!editor?.id) break;
       if (!confirmation) { confirmation = true; control.textContent = '确认删除？'; break; }
-      writeRecords(editor.type, [{ id: editor.id, deleted: true }]);
+      if (editor.type === 'noteGroups' && noteGroup === editor.id) noteGroup = UNGROUPED_NOTES;
+      writeRecords(editor.type, [{ id: editor.id, ...(editor.type === 'notes' ? { title: '', body: '' } : {}), deleted: true }]);
       $('#editor-dialog').close(); toast('已删除'); break;
     case 'open-sync': openSync(); break;
     case 'close-sync': $('#sync-dialog').close(); break;
@@ -1059,7 +1181,7 @@ document.addEventListener('click', (event) => {
     case 'test-push': void testPush(); break;
   }
 });
-$('#editor-dialog').addEventListener('close', () => { editor = null; });
+$('#editor-dialog').addEventListener('close', () => { editor = null; $('#editor-dialog').classList.remove('note-dialog'); });
 $('#editor-form').addEventListener('submit', editorSubmit);
 $('#editor-form').addEventListener('change', (event) => {
   if (event.target.name === 'plan-kind') setPlanKind(event.target.value);
@@ -1069,6 +1191,13 @@ $('#main-content').addEventListener('change', (event) => {
   const target = weekStart(event.target.value);
   if (target && planDate(target, timelineDays - 1)) { planStart = target; render(); }
 });
+function filterNotes(event) {
+  if (event.target.id !== 'notes-search' || event.isComposing) return;
+  noteQuery = event.target.value;
+  render();
+}
+$('#main-content').addEventListener('input', filterNotes);
+$('#main-content').addEventListener('compositionend', filterNotes);
 $('#sync-button').addEventListener('click', openSync);
 $('#sync-form').addEventListener('submit', (event) => { void login(event).then(preparePush); });
 $('#sync-form').addEventListener('input', (event) => {
