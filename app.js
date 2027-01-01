@@ -6,7 +6,7 @@ import { readReminderFields, renderReminderFields, updateReminderFields } from '
 import { itemReminder, validateItemReminder, validateTaskReminder } from './reminders.mjs?v=8bec8ba82340';
 import { taskEntryId, taskRepeatsOn, validateTaskEntry, validateTaskRepeat } from './task-repeat.mjs?v=045d5c804187';
 import { habitCanStartCooldown, habitCooldownIsReady, habitCooldownReminder, habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitCooldown, validateHabitEntry, validateHabitReview } from './habits.mjs?v=4ac97c60bef8';
-import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=7d8a79e2ef8b';
+import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitCooldownEditor, renderHabitEntry, renderHabitReview, updateHabitCooldownClocks } from './habit-view.js?v=4e9a4f2d2aaa';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
@@ -1535,8 +1535,19 @@ $('#editor-form').addEventListener('change', (event) => {
   if (editor?.type === 'habits' && ['habit-kind', 'habit-mode', 'frequency', 'start-date'].includes(event.target.name)) changeHabitFields(event.currentTarget);
 });
 $('#main-content').addEventListener('change', (event) => {
-  if (event.target.id !== 'plan-jump-date' || !isPlanDay(event.target.value)) return;
-  const target = weekStart(event.target.value);
+  const input = event.target;
+  if (input.id === 'habit-jump-date') {
+    const start = habitWeekStart(input.value);
+    if (!start || !planDate(start, 6) || input.value > today()) {
+      input.value = habitDate;
+      return;
+    }
+    habitDate = input.value;
+    render();
+    return;
+  }
+  if (input.id !== 'plan-jump-date' || !isPlanDay(input.value)) return;
+  const target = weekStart(input.value);
   if (target && planDate(target, timelineDays - 1)) { planStart = target; render(); }
 });
 function filterNotes(event) {

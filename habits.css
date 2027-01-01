@@ -2,7 +2,8 @@
 .habit-toolbar, .habit-actions, .habit-period { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
 .habit-toolbar { justify-content: space-between; }
 .habit-toolbar .filter-bar { margin: 0; }
-.habit-period strong { color: var(--muted); font-size: 13px; padding-inline: 3px; }
+.habit-period-actions { display: flex; align-items: center; gap: 7px; }
+.habit-period .date-control-range { font-variant-numeric: tabular-nums; max-width: 100%; }
 .habit-today-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .habit-today-row, .habit-card { border: 1px solid var(--line); border-radius: 15px; background: var(--white); min-width: 0; }
 .habit-today-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 9px; padding: 12px; }
@@ -37,5 +38,6 @@
   .habit-day { min-height: 58px; }
   .habit-today-row .habit-actions { justify-content: flex-end; }
   .habit-period { justify-content: flex-start; }
-  .habit-period .button { min-width: 44px; padding-inline: 9px; }
+  .habit-period .date-control-range { min-height: 44px; font-size: 12px; }
+  .habit-period .button { min-width: 44px; min-height: 44px; padding-inline: 9px; }
 }
