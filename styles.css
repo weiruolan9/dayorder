@@ -469,7 +469,7 @@ dialog h2 { margin: 0; font-size: 23px; font-weight: 740; letter-spacing: -.025e
 dialog p { margin: 0; }
 .dialog-heading, .dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .dialog-heading .icon-button, .dialog-header .icon-button { margin-right: -4px; }
-.form-field { min-width: 0; display: grid; gap: 5px; align-content: start; }
+.form-field { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; align-content: start; }
 .form-field :is(label, legend), .form-field > span:first-child { color: #3e554a; font-size: 13px; font-weight: 670; }
 .form-field :is(small, .form-help), .form-help, .dialog-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
@@ -486,6 +486,7 @@ input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), te
   font-size: 16px;
 }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
+dialog :is(input[type="date"], input[type="time"], select) { max-width: 100%; }
 textarea { min-height: 86px; resize: vertical; }
 .form-error, [role="alert"].form-error { color: var(--danger); font-size: 12px; line-height: 1.5; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }

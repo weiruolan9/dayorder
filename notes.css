@@ -42,7 +42,8 @@
 .notes-empty { min-height: 150px; }
 dialog.note-dialog { width: min(100% - 32px, 565px); }
 .note-editor-body { min-height: 178px; line-height: 1.55; }
-.notes-editor-details > label { min-width: 0; }
+.notes-editor-details > label:has(> select) { overflow: clip; overflow-clip-margin: 3px; }
+.notes-editor-details select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (hover: hover) { .note-card:hover { border-color: #b5cbbc; } }
 @media (max-width: 620px) {
   .mobile-nav { grid-template-columns: repeat(6, minmax(0, 1fr)); }
@@ -54,8 +55,9 @@ dialog.note-dialog { width: min(100% - 32px, 565px); }
   .notes-chip { min-height: 38px; padding-inline: 10px; }
   .notes-list { grid-template-columns: minmax(0, 1fr); gap: 9px; }
   .note-card { min-height: 98px; padding: 12px; }
-  dialog.note-dialog { width: min(100% - 24px, 565px); }
-  .note-editor-body { min-height: 155px; }
+  dialog.note-dialog { width: min(100% - 24px, 565px); max-height: min(730px, calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
+  .notes-editor-details { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .note-editor-body { height: clamp(116px, 22dvh, 166px); min-height: 116px; }
 }
 @media (max-width: 375px) {
   .notes-controls { flex-wrap: wrap; }
