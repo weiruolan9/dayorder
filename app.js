@@ -395,16 +395,18 @@ function planEntryLookup(plan, key) {
   return planEntriesFor(plan, active('planEntries'), date, date).find((entry) => entry.key === key);
 }
 function planEntryRow(plan, entry, { withPlan = false, dateOnly = false } = {}) {
-  const title = withPlan && entry.kind === 'step' ? `${plan.title} · ${entry.title}` : entry.title;
+  const showParent = withPlan && entry.kind === 'step';
+  const title = showParent ? `${plan.title} · ${entry.title}` : entry.title;
   const attrs = planAttrs(plan.id, entry.key);
   const date = entry.date ? `<time datetime="${escape(entry.date)}">${dayLabel(entry.date)}</time>` : '未安排日期';
   const skipped = isSkipped(entry);
   const status = skipped ? '<span class="task-tag is-skipped">已跳过</span>' : '';
   const label = entry.recurring ? `${title} · ${dayLabel(entry.date)}` : title;
   const notes = entry.notes ? escape(entry.notes) : '';
+  const parent = showParent ? `<span class="plan-entry-parent">计划 · ${escape(plan.title)}</span>` : '';
   const copy = dateOnly
     ? `<span class="plan-entry-date plan-entry-group-date">${date}${status}</span>${notes ? `<span class="plan-entry-date">${notes}</span>` : ''}`
-    : `<span class="plan-name">${escape(title)}</span><span class="plan-entry-date">${date}${status}${notes ? ` · ${notes}` : ''}</span>`;
+    : `<span class="plan-name${showParent ? ' plan-entry-step-name' : ''}">${escape(entry.title)}</span>${parent}<span class="plan-entry-date">${date}${status}${notes ? ` · ${notes}` : ''}</span>`;
   return `<li class="plan-entry${entry.done ? ' is-done' : skipped ? ' is-skipped' : ''}" data-kind="${entry.kind}">
     <button type="button" class="task-check" role="checkbox" aria-checked="${entry.done}" aria-label="${escape(label)}" data-action="toggle-plan-entry" ${attrs}>${icon('check')}</button>
     <button type="button" class="plan-entry-copy" data-action="edit-plan-entry" ${attrs}>${copy}</button>

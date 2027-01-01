@@ -361,6 +361,8 @@ button.plan-copy, button.plan-entry-copy {
 .plan-entry > .button:last-child, .plan-entry > .icon-button:last-child { margin-inline-start: auto; }
 .plan-entry.is-done .plan-entry-copy { color: var(--faint); }
 .plan-entry-copy { font-size: 13px; }
+.plan-entry-step-name { font-weight: 400; line-height: 1.4; }
+.plan-entry-parent { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.45; }
 .plan-repeat-group {
   min-width: 0;
   border: 1px solid var(--accent-line);
