@@ -5,6 +5,9 @@ export const recordKinds = {
   plan_entry: 'planEntries',
   note: 'notes',
   note_group: 'noteGroups',
+  habit: 'habits',
+  habit_entry: 'habitEntries',
+  habit_review: 'habitReviews',
 };
 
 export const NOTE_BODY_LIMIT = 16000;

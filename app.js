@@ -1,14 +1,18 @@
 import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, isPlanDay } from './plans.js?v=92741713b582';
-import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=3f23bc6c1164';
-import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=77cea9c71955';
-import { dateControl } from './date-control.js?v=824bd5b49a51';
+import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=7d103eb238d4';
+import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=8a0d07315a3e';
+import { dateControl } from './date-control.js?v=64ecfdcd6719';
+import { habitEntryId, habitNeedsReminder, habitSchedule, habitWeekStart, validateHabit, validateHabitEntry, validateHabitReview } from './habits.mjs?v=a8fc81b03226';
+import { renderHabitToday, renderHabits, renderHabitEditor, renderHabitEntry, renderHabitReview } from './habit-view.js?v=9eb6ec023909';
 
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
 const escape = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
-const titles = { today: '今天', calendar: '日历', tasks: '待办', plans: '计划', notes: '速记', reminders: '提醒' };
+const titles = { today: '今天', calendar: '日历', tasks: '待办', plans: '计划', notes: '速记', reminders: '提醒', habits: '习惯' };
+const habitsEnabled = document.documentElement.dataset.habits !== 'off';
+const habitsAdvanced = document.documentElement.dataset.habits !== 'core';
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
 const collections = Object.values(recordKinds);
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
@@ -79,12 +83,14 @@ const weekStart = (day) => planDate(day, 1 - planWeekday(day));
 let planStart = weekStart(today());
 let planLayout = readStorage('plan-layout') === 'list' ? 'list' : 'timeline';
 let openedPlan = '';
+let habitDate = today();
+let habitFilter = 'all';
 let noteGroup = ALL_NOTES;
 let noteQuery = '';
 
 function getView() {
   const route = location.hash.slice(1);
-  return Object.hasOwn(titles, route) ? route : 'today';
+  return Object.hasOwn(titles, route) && (route !== 'habits' || habitsEnabled) ? route : 'today';
 }
 function navigate(next) {
   if (view === next) { render(); return; }
@@ -415,11 +421,13 @@ function timelineView(plans, entries, dates) {
 }
 
 function plansList(plans, entries, from, to) {
+  const linkedHabits = habitsEnabled ? active('habits') : [];
   return `<ul class="plan-list">${plans.map((plan) => {
     const attrs = planAttrs(plan.id);
     const progress = planProgress(plan, entries);
     const expanded = openedPlan === plan.id;
     const rows = expanded ? planEntriesFor(plan, entries, plan.kind === 'course' ? from : undefined, plan.kind === 'course' ? to : undefined) : [];
+    const related = expanded ? linkedHabits.filter((habit) => habit.planId === plan.id) : [];
     return `<li class="plan-card" ${attrs}><div class="plan-card-header">
       <button class="plan-copy" type="button" data-action="expand-plan" ${attrs} aria-expanded="${expanded}">
         <span class="plan-card-title"><strong class="plan-name">${escape(plan.title)}</strong>${planBadge(plan)}</span>
@@ -429,6 +437,7 @@ function plansList(plans, entries, from, to) {
     ${progress.total ? `<progress class="plan-progress" aria-label="${escape(plan.title)}完成进度" max="${progress.total}" value="${progress.completed}"></progress>` : ''}
     ${expanded ? `<div class="plan-summary">${plan.notes ? `<p class="plan-notes">${escape(plan.notes)}</p>` : ''}
       ${rows.length ? `<ul class="plan-entries">${rows.map((entry) => planEntryRow(plan, entry)).join('')}</ul>` : `<p class="plan-meta">${plan.kind === 'course' ? '这段时间没有课次，可以切换上方日期。' : '还没有步骤，可以在编辑计划时添加。'}</p>`}
+      ${related.length ? `<div class="habit-actions">${related.map((habit) => button('open-habits', `习惯 · ${escape(habit.title)}`, '', 'button-secondary', `data-habit="${escape(habit.id)}"`)).join('')}</div>` : ''}
       <div class="plan-detail-actions">${button('edit-plan', '编辑计划', '', 'button-secondary', attrs)}${plan.kind === 'project' ? button('toggle-plan', progress.done ? '重新打开' : '标记计划完成', 'check', 'button-primary', attrs) : ''}</div>
     </div>` : ''}</li>`;
   }).join('')}</ul>`;
@@ -510,7 +519,7 @@ function todayView() {
       <button class="button button-secondary" type="submit">添加</button>
     </form>
     ${due.length ? taskRows(due) : empty('暂无待办', 'inbox', '在上方输入一件事，加入今天。')}
-  </section>${dayPlansSection(current, '今日计划')}${overdue.length ? `<section class="task-section">${section('已逾期')}${taskRows(overdue)}</section>` : ''}`;
+  </section>${habitsEnabled ? renderHabitToday({ habits: active('habits'), entries: active('habitEntries'), date: current }) : ''}${dayPlansSection(current, '今日计划')}${overdue.length ? `<section class="task-section">${section('已逾期')}${taskRows(overdue)}</section>` : ''}`;
 }
 function calendarView() {
   const tasks = active('tasks').filter((task) => task.date === selected);
@@ -568,7 +577,10 @@ function remindersView() {
     ${reminders.length ? reminderRows(reminders) : empty('还没有每日提醒', 'clock', '可以设置每天固定时间提醒你。')}
   </section>${notificationPanel()}`;
 }
-const viewRenderers = { today: todayView, calendar: calendarView, tasks: tasksView, plans: plansView, notes: notesView, reminders: remindersView };
+function habitsView() {
+  return renderHabits({ habits: active('habits'), entries: active('habitEntries'), reviews: active('habitReviews'), plans: active('plans'), date: habitDate, today: today(), filter: habitFilter, advanced: habitsAdvanced });
+}
+const viewRenderers = { today: todayView, calendar: calendarView, tasks: tasksView, plans: plansView, notes: notesView, reminders: remindersView, habits: habitsView };
 
 let mainMarkup = '';
 let miniCalendarMarkup = '';
@@ -578,18 +590,19 @@ function render() {
   $('#top-date').textContent = `${dateFormat.format(current)} · ${weekdayFormat.format(current)}`;
   $('#page-title').textContent = titles[view];
   $('#page-subtitle').textContent = {
-    today: fullDateFormat.format(current), calendar: '按日期查看和安排待办', tasks: '', plans: '长期任务与重复课程', notes: '', reminders: '',
+    today: fullDateFormat.format(current), calendar: '按日期查看和安排待办', tasks: '', plans: '长期任务与重复课程', notes: '', reminders: '', habits: '',
   }[view];
   const create = $('.top-create');
   const [createLabel, createAction] = {
-    plans: ['新建计划', 'new-plan'], notes: ['写速记', 'new-note'],
+    plans: ['新建计划', 'new-plan'], notes: ['写速记', 'new-note'], habits: ['新建习惯', 'new-habit'],
   }[view] || ['新建待办', 'new-task'];
   create.dataset.action = createAction;
   create.setAttribute('aria-label', createLabel);
   create.querySelector('span').textContent = createLabel;
   for (const control of document.querySelectorAll('[data-view]')) {
-    control.classList.toggle('is-active', control.dataset.view === view);
-    if (control.dataset.view === view) control.setAttribute('aria-current', 'page');
+    const currentView = view === 'habits' ? 'today' : view;
+    control.classList.toggle('is-active', control.dataset.view === currentView);
+    if (control.dataset.view === currentView) control.setAttribute('aria-current', 'page');
     else control.removeAttribute('aria-current');
   }
   const nextMain = viewRenderers[view]();
@@ -620,7 +633,7 @@ function render() {
     if (timelineScroll && $('.timeline-scroll')) $('.timeline-scroll').scrollLeft = timelineScroll;
     if (focusData?.action) {
       const replacement = Array.from($('#main-content').querySelectorAll('button[data-action]')).find((el) =>
-        ['action', 'plan', 'key', 'date', 'layout', 'id', 'group'].every((key) => focusData[key] === el.dataset[key]));
+        ['action', 'plan', 'habit', 'key', 'date', 'layout', 'id', 'group', 'filter'].every((key) => focusData[key] === el.dataset[key]));
       replacement?.focus({ preventScroll: true });
     }
     if (draft && $('#quick-title')) $('#quick-title').value = draft;
@@ -629,7 +642,7 @@ function render() {
       $('#quick-title').setSelectionRange(...cursor);
     }
   }
-  const fullWidth = ['calendar', 'plans', 'notes'].includes(view);
+  const fullWidth = ['calendar', 'plans', 'notes', 'habits'].includes(view);
   const nextCalendar = fullWidth ? '' : calendar(miniMonth, true);
   if (nextCalendar !== miniCalendarMarkup) {
     $('#mini-calendar').innerHTML = nextCalendar;
@@ -788,7 +801,8 @@ function editNote(type, id) {
   $('#editor-dialog').classList.toggle('note-dialog', !group);
   $('#editor-form').innerHTML = group ? renderNoteGroupEditor(item)
     : renderNoteEditor({ note: item, groups: active('noteGroups'), date: today(), selectedGroup: noteGroup });
-  $('#editor-dialog').showModal();
+  if (!$('#editor-dialog').open) $('#editor-dialog').showModal();
+  else $('#editor-form [name=body]')?.focus();
 }
 function noteEditorSubmit(element, data) {
   const type = editor.type;
@@ -817,6 +831,99 @@ function noteEditorSubmit(element, data) {
     }
     $('#editor-dialog').close();
   } catch (error) { showError(element, error.message); }
+}
+function openHabitDialog(type, id, day = today()) {
+  if (!habitsEnabled) return;
+  const original = id ? get(type === 'habitEntries' ? 'habits' : type, id) : null;
+  if (id && (!original || original.deleted) && type !== 'habitReviews') return;
+  const date = type === 'habitReviews' ? habitWeekStart(day) : day;
+  const record = type === 'habitEntries' ? get(type, habitEntryId(id, date)) : original;
+  const item = record && !record.deleted ? record : null;
+  editor = { type, id: item?.id, habitId: id, date };
+  confirmation = false;
+  const form = $('#editor-form');
+  if (type === 'habits') form.innerHTML = renderHabitEditor({ habit: item, habits: active('habits'), plans: active('plans'), date, advanced: habitsAdvanced });
+  if (type === 'habitEntries') form.innerHTML = renderHabitEntry({ habit: original, entry: item, notes: active('notes'), date, today: today() });
+  if (type === 'habitReviews') form.innerHTML = renderHabitReview({ review: item, date });
+  const dialog = $('#editor-dialog');
+  if (!dialog.open) dialog.showModal();
+  else form.querySelector('input:not([type=hidden]), textarea')?.focus();
+}
+
+function changeHabitFields(form) {
+  const data = new FormData(form);
+  const build = data.get('habit-kind') === 'build';
+  const frequency = data.get('frequency');
+  form.querySelector('.habit-minimum-settings').hidden = !build;
+  form.querySelector('.habit-quota-settings').hidden = !build || frequency !== 'weekly';
+  form.querySelector('.habit-limit-settings').hidden = build;
+  form.querySelector('.habit-weekday-settings').hidden = frequency !== 'weekdays';
+}
+
+function revisedHabitSchedules(previous, schedule, startDate) {
+  if (!previous) return [{ ...schedule, from: startDate }];
+  const current = today();
+  const currentSchedule = habitSchedule(previous, current) || previous.schedules[0];
+  const last = previous.schedules.at(-1);
+  const sameSettings = ['frequency', 'days', 'target', 'limit'].every((key) => JSON.stringify(last[key]) === JSON.stringify(schedule[key]));
+  const { paused } = schedule;
+  const future = current < startDate;
+  if (future) return [{ ...schedule, from: startDate }];
+  if (sameSettings && paused === currentSchedule.paused) return previous.schedules;
+  const nextWeek = planDate(habitWeekStart(current), 7);
+  const revised = previous.schedules.filter((item) => item.from < current);
+  if (paused !== currentSchedule.paused || currentSchedule.from === current) revised.push({ ...currentSchedule, from: current, paused });
+  if (!sameSettings || last.from > current) revised.push({ ...schedule, from: nextWeek });
+  return revised.length ? revised : [{ ...schedule, from: startDate }];
+}
+
+function saveHabitEntry(habit, date, values) {
+  if (!habit || habit.deleted || !isPlanDay(date) || date > today() || date < habit.startDate) throw new Error('请选择从习惯开始到今天之间的日期。');
+  const allowed = habit.kind === 'build' ? ['standard', 'minimum', 'skip', 'rest'] : ['reduce', 'skip', 'rest'];
+  if (!allowed.includes(values.status)) throw new Error('请选择适合这项习惯的记录状态。');
+  const id = habitEntryId(habit.id, date);
+  const record = validateHabitEntry({ id, habitId: habit.id, date, updatedAt: Date.now(), deleted: false, ...values });
+  if (!writeRecords('habitEntries', [record])) toast('本机存储不可用，请检查同步状态。', true);
+  else toast('习惯记录已保存');
+}
+
+function habitEditorSubmit(form, data) {
+  const record = editor.id ? get(editor.type, editor.id) : null;
+  if (editor.id && (!record || record.deleted)) { showError(form, '这条记录已在另一台设备删除。'); return; }
+  const reference = { id: record?.id || randomId(), updatedAt: Date.now(), deleted: false };
+  try {
+    if (editor.type === 'habitEntries') {
+      const habit = get('habits', editor.habitId);
+      const status = data.get('status');
+      const rawAmount = data.get('amount');
+      if (status === 'reduce' && !rawAmount) throw new Error('请输入用量，没有发生时填 0。');
+      const amount = ['skip', 'rest'].includes(status) ? 0 : Number(rawAmount || 0);
+      saveHabitEntry(habit, data.get('date'), { status, amount, notes: data.get('notes'), noteId: data.get('note-id') ?? record?.noteId ?? '' });
+    } else if (editor.type === 'habitReviews') {
+      const date = editor.date;
+      const keep = data.get('keep'), adjust = data.get('adjust');
+      if (!keep.trim() && !adjust.trim()) throw new Error('请至少记一条复盘。');
+      const review = validateHabitReview({ ...reference, id: date, date, keep, adjust });
+      writeRecords('habitReviews', [review]);
+      toast('周复盘已保存');
+    } else {
+      const kind = record?.kind || data.get('habit-kind');
+      const startDate = record?.startDate || data.get('start-date');
+      const frequency = data.get('frequency');
+      const schedule = { frequency, days: frequency === 'weekdays' ? data.getAll('day').map(Number).sort() : [],
+        target: frequency === 'weekly' && kind === 'build' ? Number(data.get('target')) : 1,
+        limit: kind === 'reduce' ? Number(data.get('limit') || 0) : 0, paused: data.has('paused') };
+      const fields = ['title', 'standard', 'minimum', 'unit', 'identity', 'cue', 'location', 'context', 'reward', 'obstacle', 'replacement', 'time'];
+      const content = Object.fromEntries(fields.map((field) => [field, data.get(field) ?? '']));
+      const habit = validateHabit({ ...reference, ...content, startDate, kind, schedules: revisedHabitSchedules(record, schedule, startDate),
+        planId: data.get('plan-id'), triggerHabitId: data.get('trigger-habit-id'), timeZone: record?.timeZone || timezone });
+      writeRecords('habits', [habit]);
+      habitDate = today();
+      if (view !== 'habits') navigate('habits');
+      toast('习惯已保存');
+    }
+    $('#editor-dialog').close();
+  } catch (error) { showError(form, error.message); }
 }
 function edit(type, id, date) {
   const item = id ? get(type, id) : null;
@@ -848,6 +955,7 @@ function editorSubmit(event) {
   if (editor.type === 'plans') { planEditorSubmit(event.target, form); return; }
   if (editor.type === 'planEntries') { planEntrySubmit(event.target, form); return; }
   if (editor.type === 'notes' || editor.type === 'noteGroups') { noteEditorSubmit(event.target, form); return; }
+  if (['habits', 'habitEntries', 'habitReviews'].includes(editor.type)) { habitEditorSubmit(event.target, form); return; }
   const title = form.get('title').trim();
   if (!title) { showError(event.target, '请填写名称。'); return; }
   const previous = editor.id ? get(editor.type, editor.id) : null;
@@ -878,7 +986,7 @@ function renderSyncDialog() {
   const form = $('#sync-form');
   const oldCode = form.querySelector('[name=code]');
   if (oldCode?.value || form.querySelector('.form-error:not([hidden])')) return;
-  const backupMarkup = `<div class="backup-actions"><p>导出待办、计划、完成记录、速记、分组和提醒，可在日序重新导入。</p>
+  const backupMarkup = `<div class="backup-actions"><p>导出日序的待办、计划、速记、提醒和习惯记录，可在日序重新导入。</p>
     ${button('export-backup', '导出备份', '')}${button('choose-backup', '导入备份', '')}
     <input id="backup-file" type="file" accept=".json,application/json" hidden></div>`;
   const status = $('#sync-label').textContent;
@@ -958,6 +1066,8 @@ function exportBackup() {
   const activePlanIds = new Set(active('plans').map((plan) => plan.id));
   const records = Object.fromEntries(collections.map((type) => [type, active(type)]));
   records.planEntries = records.planEntries.filter((entry) => activePlanIds.has(entry.planId));
+  const habitIds = new Set(records.habits.map((habit) => habit.id));
+  records.habitEntries = records.habitEntries.filter((entry) => habitIds.has(entry.habitId));
   const content = { format: 'dayorder', version: 1, exportedAt: new Date().toISOString(), ...records };
   const url = URL.createObjectURL(new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
@@ -978,7 +1088,8 @@ function validZone(zone) {
 }
 function restoreRecords(type, records) {
   if (!Array.isArray(records) || records.length > 5000) throw new Error('格式不正确');
-  const validate = { plans: validatePlan, planEntries: validatePlanEntry, notes: validateNote, noteGroups: validateNoteGroup }[type];
+  const validate = { plans: validatePlan, planEntries: validatePlanEntry, notes: validateNote, noteGroups: validateNoteGroup,
+    habits: validateHabit, habitEntries: validateHabitEntry, habitReviews: validateHabitReview }[type];
   if (validate) {
     return records.map((record) => validate({ ...record, updatedAt: Date.now(), deleted: false }, rejectPlan));
   }
@@ -1004,7 +1115,7 @@ async function importBackup(file) {
     const data = JSON.parse(await file.text());
     if (data.format !== 'dayorder' || data.version !== 1) throw new Error('格式不正确');
     const changes = Object.fromEntries(collections.map((type) => [type, restoreRecords(type, data[type] ?? [])]));
-    const counts = { tasks: '项待办', plans: '项计划', planEntries: '条完成记录', reminders: '项提醒', notes: '条速记', noteGroups: '个分组' };
+    const counts = { tasks: '项待办', plans: '项计划', planEntries: '条完成记录', reminders: '项提醒', notes: '条速记', noteGroups: '个分组', habits: '项习惯', habitEntries: '条习惯记录', habitReviews: '篇周复盘' };
     const summary = Object.entries(counts).filter(([type]) => changes[type].length).map(([type, label]) => `${changes[type].length} ${label}`).join('、');
     if (!summary) { toast('备份里还没有记录。'); return; }
     if (!window.confirm(`导入 ${summary}？备份中的同一条记录会覆盖现有内容。`)) return;
@@ -1102,16 +1213,20 @@ function checkReminders() {
   if (pushRegistered && authenticated && !connectionLost && navigator.onLine) return;
   const now = new Date();
   const due = [];
-  for (const item of active('reminders').filter((reminder) => reminder.enabled)) {
+  const entries = habitsEnabled ? active('habitEntries') : [];
+  const habitAlerts = habitsEnabled ? active('habits').filter((habit) => habit.time) : [];
+  for (const item of [...active('reminders').filter((reminder) => reminder.enabled), ...habitAlerts]) {
     if (!clockFormats.has(item.timeZone)) clockFormats.set(item.timeZone, new Intl.DateTimeFormat('sv-SE', {
       timeZone: item.timeZone, dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23',
     }));
     const stamp = clockFormats.get(item.timeZone).format(now);
     if (!stamp.endsWith(item.time)) continue;
-    const key = `${item.id}-${stamp}`;
-    if (seenReminders.has(key) || readStorage(`shown-${item.id}`) === stamp) continue;
+    if (item.kind && !habitNeedsReminder(item, entries, stamp.slice(0, 10))) continue;
+    const id = item.kind ? `habit-${item.id}` : item.id;
+    const key = `${id}-${stamp}`;
+    if (seenReminders.has(key) || readStorage(`shown-${id}`) === stamp) continue;
     seenReminders.add(key);
-    writeStorage(`shown-${item.id}`, stamp);
+    writeStorage(`shown-${id}`, stamp);
     due.push(item.title);
   }
   if (due.length) toast(`每日提醒 · ${due.join('、')}`);
@@ -1121,7 +1236,7 @@ document.addEventListener('click', (event) => {
   const control = event.target.closest('button');
   if (!control) return;
   if (control.dataset.view) { navigate(control.dataset.view); return; }
-  const { action, id, date, compact, plan: planId, key, layout, group } = control.dataset;
+  const { action, id, date, compact, plan: planId, key, layout, group, habit: habitId } = control.dataset;
   switch (action) {
     case 'new-task': edit('tasks', null, date); break;
     case 'edit-task': edit('tasks', id); break;
@@ -1146,6 +1261,26 @@ document.addEventListener('click', (event) => {
     case 'new-note-group': editNote('noteGroups'); break;
     case 'edit-note-group': editNote('noteGroups', id); break;
     case 'filter-notes': noteGroup = group; render(); break;
+    case 'open-habits':
+      habitDate = today(); habitFilter = 'all'; navigate('habits');
+      if (habitId) Array.from(document.querySelectorAll('.habit-card[data-habit]')).find((card) => card.dataset.habit === habitId)?.scrollIntoView({ block: 'nearest' });
+      break;
+    case 'new-habit': openHabitDialog('habits'); break;
+    case 'edit-habit': openHabitDialog('habits', habitId); break;
+    case 'log-habit': openHabitDialog('habitEntries', habitId, date); break;
+    case 'edit-habit-review': openHabitDialog('habitReviews', date, date); break;
+    case 'habit-filter': habitFilter = control.dataset.filter; render(); break;
+    case 'habit-current': habitDate = today(); render(); break;
+    case 'habit-prev': case 'habit-next': {
+      const moved = planDate(habitDate, action === 'habit-prev' ? -7 : 7);
+      if (moved) { habitDate = moved > today() ? today() : moved; render(); }
+      break;
+    }
+    case 'mark-habit': {
+      try { saveHabitEntry(get('habits', habitId), date, { status: control.dataset.status, amount: 0, notes: '', noteId: '' }); }
+      catch (error) { toast(error.message, true); }
+      break;
+    }
     case 'plan-layout': planLayout = layout; writeStorage('plan-layout', layout); render(); break;
     case 'plan-prev': case 'plan-next': case 'plan-current': {
       const target = action === 'plan-current' ? weekStart(today()) : planDate(planStart, action === 'plan-prev' ? -7 : 7);
@@ -1209,7 +1344,7 @@ document.addEventListener('click', (event) => {
       if (!confirmation) { confirmation = true; control.textContent = '确认删除？'; break; }
       if (editor.type === 'noteGroups' && noteGroup === editor.id) noteGroup = UNGROUPED_NOTES;
       writeRecords(editor.type, [{ id: editor.id, ...(editor.type === 'notes' ? { title: '', body: '' } : {}), deleted: true }]);
-      $('#editor-dialog').close(); toast('已删除'); break;
+      $('#editor-dialog').close(); toast(editor.type === 'habitEntries' ? '已撤销记录' : '已删除'); break;
     case 'open-sync': openSync(); break;
     case 'close-sync': $('#sync-dialog').close(); break;
     case 'sync-now': void sync().then((success) => toast(success ? '同步完成' : '同步未完成，请检查网络。', !success)); break;
@@ -1253,6 +1388,7 @@ if (viewport) {
 $('#editor-form').addEventListener('submit', editorSubmit);
 $('#editor-form').addEventListener('change', (event) => {
   if (event.target.name === 'plan-kind') setPlanKind(event.target.value);
+  if (editor?.type === 'habits' && ['habit-kind', 'frequency'].includes(event.target.name)) changeHabitFields(event.currentTarget);
 });
 $('#main-content').addEventListener('change', (event) => {
   if (event.target.id !== 'plan-jump-date' || !isPlanDay(event.target.value)) return;
