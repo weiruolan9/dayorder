@@ -91,6 +91,7 @@ const weekStart = (day) => planDate(day, 1 - planWeekday(day));
 let planStart = weekStart(today());
 let planLayout = readStorage('plan-layout') === 'list' ? 'list' : 'timeline';
 let openedPlan = '';
+const expandedRepeatSteps = new Set();
 let habitDate = today();
 let habitFilter = 'all';
 let noteGroup = ALL_NOTES;
@@ -393,24 +394,27 @@ function planEntryLookup(plan, key) {
   const date = plan.kind === 'course' ? key : planStepEntryDate(key) || undefined;
   return planEntriesFor(plan, active('planEntries'), date, date).find((entry) => entry.key === key);
 }
-function planEntryRow(plan, entry, withPlan = false) {
+function planEntryRow(plan, entry, { withPlan = false, dateOnly = false } = {}) {
   const title = withPlan && entry.kind === 'step' ? `${plan.title} · ${entry.title}` : entry.title;
   const attrs = planAttrs(plan.id, entry.key);
   const date = entry.date ? `<time datetime="${escape(entry.date)}">${dayLabel(entry.date)}</time>` : '未安排日期';
   const skipped = isSkipped(entry);
   const status = skipped ? '<span class="task-tag is-skipped">已跳过</span>' : '';
   const label = entry.recurring ? `${title} · ${dayLabel(entry.date)}` : title;
+  const notes = entry.notes ? escape(entry.notes) : '';
+  const copy = dateOnly
+    ? `<span class="plan-entry-date plan-entry-group-date">${date}${status}</span>${notes ? `<span class="plan-entry-date">${notes}</span>` : ''}`
+    : `<span class="plan-name">${escape(title)}</span><span class="plan-entry-date">${date}${status}${notes ? ` · ${notes}` : ''}</span>`;
   return `<li class="plan-entry${entry.done ? ' is-done' : skipped ? ' is-skipped' : ''}" data-kind="${entry.kind}">
     <button type="button" class="task-check" role="checkbox" aria-checked="${entry.done}" aria-label="${escape(label)}" data-action="toggle-plan-entry" ${attrs}>${icon('check')}</button>
-    <button type="button" class="plan-entry-copy" data-action="edit-plan-entry" ${attrs}>
-      <span class="plan-name">${escape(title)}</span><span class="plan-entry-date">${date}${status}${entry.notes ? ` · ${escape(entry.notes)}` : ''}</span>
-    </button>${iconButton('edit-plan-entry', '编辑完成记录', 'more', attrs)}</li>`;
+    <button type="button" class="plan-entry-copy" data-action="edit-plan-entry" ${attrs}>${copy}</button>
+    ${iconButton('edit-plan-entry', '编辑完成记录', 'more', attrs)}</li>`;
 }
 function dayPlansSection(day, heading, { scheduledOnly = false } = {}) {
   const plans = sameDayPlans(day, scheduledOnly);
   if (!plans.length) return '';
   return `<section class="task-section day-plans">${section(heading)}<ul class="plan-entries">${plans.flatMap(({ plan, scheduled }) => {
-    if (scheduled.length) return scheduled.map((entry) => planEntryRow(plan, entry, true));
+    if (scheduled.length) return scheduled.map((entry) => planEntryRow(plan, entry, { withPlan: true }));
     return [`<li class="plan-entry"><span class="plan-day-icon">${icon('plans')}</span>
       <button type="button" class="plan-entry-copy" data-action="show-plan" ${planAttrs(plan.id)}>
         <span class="plan-name">${escape(plan.title)}</span><span class="plan-entry-date">进行中 · ${dayLabel(plan.endDate)}结束</span>
@@ -492,6 +496,29 @@ function timelineView(plans, entries, dates) {
   </section>`;
 }
 
+function planRecordList(plan, rows) {
+  const single = [];
+  const grouped = new Map();
+  for (const entry of rows) {
+    if (!entry.recurring) {
+      single.push(planEntryRow(plan, entry));
+      continue;
+    }
+    if (!grouped.has(entry.stepId)) grouped.set(entry.stepId, []);
+    grouped.get(entry.stepId).push(entry);
+  }
+  const groups = [...grouped].map(([stepId, occurrences]) => {
+    const key = planEntryId(plan.id, stepId);
+    const repeat = plan.steps.find(({ id }) => id === stepId)?.repeat;
+    return `<li><details class="plan-repeat-group" data-repeat-step="${escape(key)}"${expandedRepeatSteps.has(key) ? ' open' : ''}>
+      <summary><span class="plan-repeat-group-title"><span class="plan-name">${escape(occurrences[0].title)}</span>
+        <span class="plan-meta">${repeat ? `${stepRepeatText(repeat)} · ` : ''}本段 ${occurrences.length} 次</span></span>${icon('right')}</summary>
+      <ul class="plan-entries">${occurrences.map((entry) => planEntryRow(plan, entry, { dateOnly: true })).join('')}</ul>
+    </details></li>`;
+  });
+  return `<ul class="plan-entries">${single.join('')}${groups.join('')}</ul>`;
+}
+
 function plansList(plans, entries, from, to) {
   const linkedHabits = habitsEnabled ? active('habits') : [];
   return `<ul class="plan-list">${plans.map((plan) => {
@@ -508,7 +535,7 @@ function plansList(plans, entries, from, to) {
     </div><div class="plan-progress-info"><span>${planProgressText(plan, progress)}</span>${button('expand-plan', expanded ? '收起' : '查看记录', '', 'button-quiet', attrs)}</div>
     ${progress.total ? `<progress class="plan-progress" aria-label="${escape(plan.title)}完成进度" max="${progress.total}" value="${progress.completed}"></progress>` : ''}
     ${expanded ? `<div class="plan-summary">${plan.notes ? `<p class="plan-notes">${escape(plan.notes)}</p>` : ''}
-      ${rows.length ? `<ul class="plan-entries">${rows.map((entry) => planEntryRow(plan, entry)).join('')}</ul>` : `<p class="plan-meta">${plan.kind === 'course' || plan.steps.length ? '这段时间没有安排，可以切换上方日期。' : '还没有步骤，可以在编辑计划时添加。'}</p>`}
+      ${rows.length ? planRecordList(plan, rows) : `<p class="plan-meta">${plan.kind === 'course' || plan.steps.length ? '这段时间没有安排，可以切换上方日期。' : '还没有步骤，可以在编辑计划时添加。'}</p>`}
       ${related.length ? `<div class="habit-actions">${related.map((habit) => button('open-habits', `习惯 · ${escape(habit.title)}`, '', 'button-secondary', `data-habit="${escape(habit.id)}"`)).join('')}</div>` : ''}
       <div class="plan-detail-actions">${button('edit-plan', '编辑计划', '', 'button-secondary', attrs)}${plan.kind === 'project' ? button('toggle-plan', progress.done ? '重新打开' : '标记计划完成', 'check', 'button-primary', attrs) : ''}</div>
     </div>` : ''}</li>`;
@@ -632,14 +659,15 @@ function ordinaryTasksView() {
   </section>`;
 }
 function plannedTasksView() {
-  const start = weekStart(today());
+  const current = today();
+  const start = weekStart(current);
   const end = planDate(start, timelineDays - 1);
   const plans = active('plans').sort((a, b) => a.startDate.localeCompare(b.startDate) || a.title.localeCompare(b.title));
   const records = active('planEntries');
   const counts = { open: 0, done: 0, skipped: 0, all: 0 };
   const groups = plans.flatMap((plan) => {
     const course = plan.kind === 'course';
-    const entries = planEntriesInWindow(plan, records, start, end);
+    const entries = course ? planEntriesFor(plan, records, start, end) : planEntriesInWindow(plan, records, current, current);
     const visible = entries.filter((entry) => {
       const skipped = isSkipped(entry);
       if (!course && plan.done && !entry.done && !skipped) return false;
@@ -656,8 +684,8 @@ function plannedTasksView() {
     </div><ul class="plan-entries">${visible.map((entry) => planEntryRow(plan, entry)).join('')}</ul></li>`];
   });
   const labels = { open: '待完成', done: '已完成', skipped: '已跳过', all: '全部' };
-  const range = plans.some((plan) => plan.kind === 'course' || plan.steps.some((step) => step.repeat))
-    ? `<p class="plan-meta">重复安排 · ${dayLabel(start)}至${dayLabel(end)}</p>` : '';
+  const range = plans.some((plan) => plan.kind === 'course')
+    ? `<p class="plan-meta">课次范围 · ${dayLabel(start)}至${dayLabel(end)}</p>` : '';
   return `<section class="task-section">${taskFilters(labels, counts, planTaskFilter, 'plan-task-filter', '筛选计划待办')}${range}
     ${groups.length ? `<ul class="plan-list">${groups.join('')}</ul>` : empty(`暂无${planTaskFilter === 'all' ? '' : labels[planTaskFilter] + '的'}计划待办`, 'plans')}
   </section>`;
@@ -1815,6 +1843,13 @@ $('#editor-form').addEventListener('change', (event) => {
   if (editor?.type === 'habits' && ['habit-kind', 'habit-mode', 'frequency', 'start-date'].includes(event.target.name)) changeHabitFields(event.currentTarget);
   if (editor?.type === 'habitEntries' && event.target.name === 'status') changeHabitEntryFields(event.currentTarget);
 });
+$('#main-content').addEventListener('toggle', (event) => {
+  const group = event.target;
+  if (!group.matches('.plan-repeat-group')) return;
+  const key = group.dataset.repeatStep;
+  if (group.open) expandedRepeatSteps.add(key);
+  else expandedRepeatSteps.delete(key);
+}, true);
 $('#main-content').addEventListener('change', (event) => {
   const input = event.target;
   if (input.id === 'habit-jump-date') {
