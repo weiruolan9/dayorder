@@ -1,9 +1,48 @@
 .habits-page { display: grid; gap: 16px; }
-.habit-toolbar, .habit-actions, .habit-period { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
-.habit-toolbar { justify-content: space-between; }
+.habit-actions, .habit-period { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+.habit-toolbar { display: grid; gap: 12px; min-width: 0; }
 .habit-toolbar .filter-bar { margin: 0; }
-.habit-period-actions { display: flex; align-items: center; gap: 7px; }
-.habit-period .date-control-range { font-variant-numeric: tabular-nums; max-width: 100%; }
+.habit-period-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.habit-period-actions .button { min-width: 44px; min-height: 44px; }
+.habit-period-actions svg { width: 16px; height: 16px; }
+.habit-period .date-control-range {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  max-width: 100%;
+  min-height: 62px;
+  padding: 10px 32px 10px 56px;
+  border-color: #b9cfbd;
+  border-radius: 13px;
+  background: var(--accent-tint);
+  color: var(--accent-dark);
+  line-height: 1.35;
+  white-space: normal;
+}
+.habit-period .date-control-range:active { background: #d6e5d7; }
+.habit-period .date-control-label { font-size: 12px; font-weight: 650; }
+.habit-period .date-control-caption { font-size: 15px; font-weight: 740; font-variant-numeric: tabular-nums; word-break: keep-all; }
+.habit-period .date-control-range > svg {
+  inset-inline: 11px auto;
+  width: 34px;
+  height: 34px;
+  padding: 7px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--white);
+}
+.habit-period .date-control-range::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: 14px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-75%) rotate(45deg);
+  pointer-events: none;
+}
 .habit-today-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .habit-today-row, .habit-card { border: 1px solid var(--line); border-radius: 15px; background: var(--white); min-width: 0; }
 .habit-today-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 9px; padding: 12px; }
@@ -37,7 +76,6 @@
   .habit-days { gap: 3px; }
   .habit-day { min-height: 58px; }
   .habit-today-row .habit-actions { justify-content: flex-end; }
-  .habit-period { justify-content: flex-start; }
-  .habit-period .date-control-range { min-height: 44px; font-size: 12px; }
-  .habit-period .button { min-width: 44px; min-height: 44px; padding-inline: 9px; }
+  .habit-period { display: grid; }
+  .habit-period .button { padding-inline: 9px; }
 }
