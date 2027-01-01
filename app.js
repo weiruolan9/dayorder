@@ -559,11 +559,11 @@ function todayView() {
   const count = scheduled.length - done;
   const summary = count ? `还有 <strong class="hero-count">${count}</strong> 项待办` : scheduled.length ? '今日待办已完成' : due.length ? '今日待办均已跳过' : '今天还没有待办';
   return `<article class="hero-card">
-    <div class="hero-content"><p class="hero-eyebrow">今日进度</p>
+    <div class="hero-content">
       <h2 class="hero-title">${summary}</h2>
-      <div class="hero-progress-label"><span>今日完成</span><span>${done} / ${scheduled.length}</span></div>
-      <progress class="hero-progress" aria-label="今日完成进度" value="${done}" max="${scheduled.length || 1}"></progress>
-    </div><div class="hero-illustration" aria-hidden="true"><span class="orbit-sun"></span><span class="orbit-card"></span></div>
+      ${scheduled.length ? `<p class="hero-progress-label">已完成 <strong>${done} / ${scheduled.length}</strong></p>` : ''}
+    </div>
+    ${scheduled.length ? `<progress class="hero-progress" aria-label="今日完成进度" value="${done}" max="${scheduled.length}"></progress>` : ''}
   </article>
   <section class="task-section">
     ${section('今日待办', due.length ? `<span class="section-count">${due.length} 项</span>` : '')}
