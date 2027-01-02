@@ -7,6 +7,7 @@ export const recordKinds = {
   task_entry: 'taskEntries',
   reminder: 'reminders',
   plan: 'plans',
+  plan_order: 'planOrders',
   plan_entry: 'planEntries',
   note: 'notes',
   note_group: 'noteGroups',
@@ -18,6 +19,7 @@ export const recordKinds = {
 
 export const NOTE_BODY_LIMIT = 16000;
 export const NOTE_GROUP_NAME_LIMIT = 60;
+export const PLAN_ORDER_ID = 'plans';
 
 function recordId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value) && !value.includes('--');
@@ -111,6 +113,15 @@ export function validatePlanEntry(record, invalid) {
     id, planId, kind, key, done, notes: text(notes, 5000, invalid), updatedAt, deleted,
     ...(skip === undefined ? {} : { skip: done ? null : skip }),
   };
+}
+
+export function validatePlanOrder(record, invalid) {
+  validateVersion(record, invalid);
+  const { id, planIds, updatedAt, deleted } = record;
+  if (id !== PLAN_ORDER_ID || !Array.isArray(planIds)) invalid('计划顺序格式有误。');
+  const ids = [...new Set(planIds)];
+  if (ids.length !== planIds.length || ids.some((planId) => !recordId(planId))) invalid('计划顺序格式有误。');
+  return { id, planIds: ids, updatedAt, deleted };
 }
 
 export function validateNote(record, invalid) {

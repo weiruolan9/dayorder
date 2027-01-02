@@ -1,6 +1,7 @@
 import { planDate, planWeekday, planActiveOn, planEntriesFor, planProgress, planEntryId, planStepEntryDate, planStepEntryKey, isPlanDay } from './plans.js?v=ce22b5b93807';
-import { validatePlan, validatePlanEntry, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=b6efeb99374f';
-import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=6c238876b742';
+import { validatePlan, validatePlanEntry, PLAN_ORDER_ID, validatePlanOrder, validateNote, validateNoteGroup, recordKinds } from './plan-records.mjs?v=afaba6595cad';
+import { attachPlanOrder } from './plan-order.js?v=d03802bc07c7';
+import { ALL_NOTES, UNGROUPED_NOTES, renderNotes, renderNoteEditor, renderNoteGroupEditor } from './notes.js?v=a8c13845158a';
 import { dateControl, weekPicker } from './date-control.js?v=93a68a39835a';
 import { readReminderFields, renderReminderFields, updateReminderFields } from './reminder-fields.js?v=72f20a73a858';
 import { itemReminder, validateItemReminder, validateTaskReminder } from './reminders.mjs?v=3299c58a074a';
@@ -92,6 +93,7 @@ let planStart = weekStart(today());
 let planLayout = readStorage('plan-layout') === 'list' ? 'list' : 'timeline';
 let openedPlan = '';
 const expandedRepeatSteps = new Set();
+let detachPlanOrder;
 let habitDate = today();
 let habitFilter = 'all';
 let noteGroup = ALL_NOTES;
@@ -551,19 +553,66 @@ function planEntriesInWindow(plan, entries, from, to) {
   return [...once, ...window.filter((entry) => entry.recurring)];
 }
 
-function plansView() {
+function orderedPlans() {
   const plans = active('plans').sort((a, b) => Number(a.done) - Number(b.done) || a.startDate.localeCompare(b.startDate) || a.title.localeCompare(b.title));
+  const order = get('planOrders', PLAN_ORDER_ID);
+  if (!order || order.deleted) return plans;
+  const rank = new Map(order.planIds.map((id, index) => [id, index]));
+  return plans.sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
+}
+
+function plansView() {
+  const plans = orderedPlans();
   const entries = active('planEntries');
   const dates = Array.from({ length: timelineDays }, (_, index) => planDate(planStart, index));
   const end = dates.at(-1);
   return `<div class="plans-toolbar plans-date-toolbar">
     ${plans.length ? weekPicker({ scope: 'plan', value: planStart, start: planStart, end, label: '跳到指定日期' }) : ''}
-    <div class="plans-views" aria-label="查看方式">
-      ${[['timeline', '时间轴'], ['list', '列表']].map(([key, label]) => `<button type="button" class="filter-chip" data-action="plan-layout" data-layout="${key}" aria-pressed="${planLayout === key}">${label}</button>`).join('')}
+    <div class="plan-view-actions">
+      <div class="plans-views" aria-label="查看方式">
+        ${[['timeline', '时间轴'], ['list', '列表']].map(([key, label]) => `<button type="button" class="filter-chip" data-action="plan-layout" data-layout="${key}" aria-pressed="${planLayout === key}">${label}</button>`).join('')}
+      </div>
+      ${plans.length > 1 ? button('edit-plan-order', '排序', 'reorder', 'button-secondary plan-order-trigger', 'aria-haspopup="dialog"') : ''}
     </div>
   </div>
     ${plans.length ? (planLayout === 'timeline' ? timelineView(plans, entries, dates) : plansList(plans, entries, planStart, end))
       : `${empty('还没有计划', 'plans', '添加长期任务，或为课程安排重复日期。')}<div class="plan-empty-actions">${button('new-plan', '新建长期任务', 'plus')}${button('new-course', '新建重复课程', 'plus')}</div>`}`;
+}
+
+function savePlanOrder(planIds) {
+  refreshLocal();
+  const activeIds = new Set(orderedPlans().map(({ id }) => id));
+  const retained = planIds.filter((id) => activeIds.delete(id));
+  const order = validatePlanOrder({
+    id: PLAN_ORDER_ID, planIds: [...retained, ...activeIds], updatedAt: Date.now(), deleted: false,
+  }, rejectPlan);
+  writeRecords('planOrders', [order]);
+}
+
+function editPlanOrder() {
+  const dialog = $('#plan-order-dialog');
+  if (dialog.open) return;
+  refreshLocal();
+  const plans = orderedPlans();
+  if (plans.length < 2) return;
+  dialog.innerHTML = `<div class="plan-order-panel">
+    ${dialogHeading('调整计划顺序', 'close-plan-order')}
+    <p class="form-help">按住左侧手柄，上下拖动。</p>
+    <ol id="plan-order-list" class="plan-order-list" aria-label="计划顺序">${plans.map((plan) => {
+      const title = escape(plan.title);
+      return `<li data-plan-id="${escape(plan.id)}" class="plan-order-row">
+        <button type="button" class="icon-button plan-order-handle" data-drag-handle tabindex="-1" aria-label="拖动 ${title}" title="拖动排序">${icon('grip')}</button>
+        <span class="plan-order-title" title="${title}">${title}</span>
+        <div class="plan-order-moves">
+          <button type="button" class="icon-button" data-move-plan="up" aria-label="上移 ${title}" title="上移">${icon('right')}</button>
+          <button type="button" class="icon-button" data-move-plan="down" aria-label="下移 ${title}" title="下移">${icon('right')}</button>
+        </div>
+      </li>`;
+    }).join('')}</ol>
+    <div class="dialog-actions">${button('close-plan-order', '完成', '', 'button-primary')}</div>
+  </div>`;
+  detachPlanOrder = attachPlanOrder($('#plan-order-list'), savePlanOrder);
+  dialog.showModal();
 }
 
 function calendar(displayMonth, compact = false) {
@@ -1486,7 +1535,7 @@ function validZone(zone) {
 }
 function restoreRecords(type, records) {
   if (!Array.isArray(records) || records.length > 5000) throw new Error('格式不正确');
-  const validate = { taskEntries: validateTaskEntry, plans: validatePlan, planEntries: validatePlanEntry, notes: validateNote, noteGroups: validateNoteGroup,
+  const validate = { taskEntries: validateTaskEntry, plans: validatePlan, planEntries: validatePlanEntry, planOrders: validatePlanOrder, notes: validateNote, noteGroups: validateNoteGroup,
     habits: validateHabit, habitEntries: validateHabitEntry, habitCooldowns: validateHabitCooldown, habitReviews: validateHabitReview }[type];
   if (validate) {
     return records.map((record) => validate({ ...record, updatedAt: Date.now(), deleted: false }, rejectPlan));
@@ -1518,7 +1567,7 @@ async function importBackup(file) {
     const data = JSON.parse(await file.text());
     if (data.format !== 'dayorder' || data.version !== 1) throw new Error('格式不正确');
     const changes = Object.fromEntries(collections.map((type) => [type, restoreRecords(type, data[type] ?? [])]));
-    const counts = { tasks: '项待办', taskEntries: '条重复待办记录', plans: '项计划', planEntries: '条完成记录',
+    const counts = { tasks: '项待办', taskEntries: '条重复待办记录', plans: '项计划', planEntries: '条完成记录', planOrders: '份计划顺序',
       reminders: '项提醒', notes: '条速记', noteGroups: '个分组', habits: '项习惯', habitEntries: '条习惯记录',
       habitCooldowns: '条冷静期记录', habitReviews: '篇周复盘' };
     const summary = Object.entries(counts).filter(([type]) => changes[type].length).map(([type, label]) => `${changes[type].length} ${label}`).join('、');
@@ -1731,6 +1780,8 @@ document.addEventListener('click', (event) => {
       break;
     }
     case 'plan-layout': planLayout = layout; writeStorage('plan-layout', layout); render(); break;
+    case 'edit-plan-order': editPlanOrder(); break;
+    case 'close-plan-order': $('#plan-order-dialog').close(); break;
     case 'plan-prev': case 'plan-next': case 'plan-current': {
       const target = action === 'plan-current' ? weekStart(today()) : planDate(planStart, action === 'plan-prev' ? -7 : 7);
       if (target && planDate(target, timelineDays - 1)) { planStart = target; render(); }
@@ -1808,6 +1859,11 @@ document.addEventListener('click', (event) => {
   }
 });
 $('#editor-dialog').addEventListener('close', () => { editor = null; $('#editor-dialog').classList.remove('note-dialog'); });
+$('#plan-order-dialog').addEventListener('close', () => {
+  detachPlanOrder?.();
+  detachPlanOrder = undefined;
+  $('[data-action=edit-plan-order]')?.focus({ preventScroll: true });
+});
 
 const viewport = window.visualViewport;
 const mobileLayout = matchMedia('(max-width: 620px), (max-height: 500px) and (pointer: coarse)');

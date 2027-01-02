@@ -15,6 +15,8 @@
   margin-bottom: 14px;
 }
 .plans-toolbar.plans-date-toolbar { display: grid; justify-content: stretch; gap: 12px; min-width: 0; }
+.plan-view-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.plan-order-trigger { min-height: 44px; }
 .plans-views {
   gap: 3px;
   width: fit-content;
@@ -31,6 +33,42 @@
   box-shadow: 0 1px 3px color-mix(in srgb, var(--charcoal) 16%, transparent);
 }
 .plans-views svg { width: 15px; height: 15px; }
+
+.plan-order-panel { display: grid; gap: 12px; min-width: 0; padding: clamp(15px, 4vw, 23px); }
+.plan-order-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  max-height: min(52dvh, 27rem);
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+}
+.plan-order-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 2px 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--canvas);
+}
+.plan-order-title { overflow-wrap: anywhere; color: var(--ink); font-size: 14px; font-weight: 650; line-height: 1.4; }
+.plan-order-list .icon-button { width: 44px; height: 44px; }
+.plan-order-handle { touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; color: var(--sage-ink); }
+.plan-order-list.is-reordering { user-select: none; -webkit-user-select: none; }
+.plan-order-row.is-dragging { border-color: var(--sage); background: var(--accent-tint); }
+.plan-order-row.is-dragging .plan-order-handle { cursor: grabbing; }
+.plan-order-moves { display: flex; }
+.plan-order-moves button:disabled { opacity: .3; }
+.plan-order-moves [data-move-plan="up"] svg { transform: rotate(-90deg); }
+.plan-order-moves [data-move-plan="down"] svg { transform: rotate(90deg); }
 
 .timeline-panel {
   --plan-label-width: 168px;

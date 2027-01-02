@@ -1,4 +1,4 @@
-import { NOTE_BODY_LIMIT, NOTE_GROUP_NAME_LIMIT } from './plan-records.mjs?v=b6efeb99374f';
+import { NOTE_BODY_LIMIT, NOTE_GROUP_NAME_LIMIT } from './plan-records.mjs?v=afaba6595cad';
 import { dateControl } from './date-control.js?v=93a68a39835a';
 
 export const ALL_NOTES = 'all';
